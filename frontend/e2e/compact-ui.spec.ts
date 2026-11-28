@@ -1,6 +1,6 @@
 import { expect, test } from './app-test'
 
-test('one shared keeper card has no personal ratings or profile linking actions', async ({
+test('catalog filters unlinked players and keeps shared keeper out of linking', async ({
   page,
   request,
 }) => {
@@ -11,10 +11,14 @@ test('one shared keeper card has no personal ratings or profile linking actions'
     data: { alias: 'Приглашённый вратарь' },
   })
   expect(created.status()).toBe(201)
+  const guestAlias = 'Гость для фильтра привязки'
+  const guest = await request.post('/api/players/guests', { headers, data: { alias: guestAlias } })
+  expect(guest.status()).toBe(201)
   await page.addInitScript((token) => sessionStorage.setItem('fczhk-session', token), auth.token)
   await page.goto('/')
   await page.getByRole('button', { name: 'Игроки', exact: true }).click()
-  await page.getByRole('searchbox', { name: 'Поиск игроков', exact: true }).fill('приглашенный')
+  const search = page.getByRole('searchbox', { name: 'Поиск игроков', exact: true })
+  await search.fill('приглашенный')
   const card = page.locator('.catalog-person')
   await expect(card).toHaveCount(1)
   await expect(card.locator('.catalog-name')).toContainText('Приглашённый вратарь')
@@ -22,6 +26,15 @@ test('one shared keeper card has no personal ratings or profile linking actions'
   await expect(card.getByRole('button')).toHaveCount(0)
   await expect(card.getByRole('textbox')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Оценить игроков', exact: true })).toHaveCount(0)
+  const filter = page.getByRole('checkbox', { name: 'Без привязки к Telegram', exact: true })
+  await filter.check()
+  await expect(card).toHaveCount(0)
+  await search.fill('')
+  await expect(card.getByRole('button', { name: guestAlias, exact: true })).toBeVisible()
+  await expect(card.getByRole('button', { name: `Связать гостя ${guestAlias}` })).toBeVisible()
+  await expect(card.getByRole('button', { name: auth.player.alias, exact: true })).toHaveCount(0)
+  await filter.uncheck()
+  await expect(card.getByRole('button', { name: auth.player.alias, exact: true })).toBeVisible()
 })
 
 test('compact workspaces: one search, lazy ratings, circled metrics and details on demand', async ({

@@ -32,12 +32,14 @@ export function PlayersScreen({
   const [source, setSource] = useState('community')
   const [ratedOnly, setRatedOnly] = useState(false)
   const [previousOnly, setPreviousOnly] = useState(false)
+  const [unlinkedOnly, setUnlinkedOnly] = useState(false)
   const [position, setPosition] = useState<Position>('field')
   const previous = useLastCompleted(dataRevision)
   const visiblePlayers = filterPlayerNames(players, search).filter(
     (p) =>
       (!ratedOnly || p.ratings?.field.defense != null || p.ratings?.keeper.defense != null) &&
-      (!previousOnly || Boolean(previous.match?.participant_ids.includes(p.id))),
+      (!previousOnly || Boolean(previous.match?.participant_ids.includes(p.id))) &&
+      (!unlinkedOnly || (p.guest && !p.shared_keeper)),
   )
   return (
     <>
@@ -128,6 +130,14 @@ export function PlayersScreen({
                   onChange={(event) => setPreviousOnly(event.target.checked)}
                 />
                 Только участники предыдущей игры
+              </label>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={unlinkedOnly}
+                  onChange={(event) => setUnlinkedOnly(event.target.checked)}
+                />
+                Без привязки к Telegram
               </label>
             </div>
             {previousOnly && (previous.error || !previous.match) && (
