@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { CircleDot, Clock3, Hand, History as HistoryIcon, MapPin, Pencil, X } from 'lucide-react'
 import { api } from './api'
 import { time } from './format'
@@ -17,6 +17,38 @@ const unknownLocation = 'Не указано в историческом ист�
 type RatedPlayer = Average & { player_id: number; position: Position }
 type Scores = { players: RatedPlayer[]; official_players: RatedPlayer[] | null }
 const teamLabel = (team: Team) => (team === 'white' ? 'Белые' : 'Чёрные')
+
+function OwnGoalMark() {
+  const [open, setOpen] = useState(false)
+  const hintId = useId()
+  return (
+    <span
+      className="archive-own-goal"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        className="archive-own-goal-mark"
+        aria-label="Автогол"
+        aria-describedby={open ? hintId : undefined}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onClick={() => setOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setOpen(false)
+        }}
+      >
+        <span aria-hidden="true">А</span>
+      </button>
+      {open && (
+        <span className="archive-own-goal-hint" role="tooltip" id={hintId}>
+          Автогол
+        </span>
+      )}
+    </span>
+  )
+}
 
 function total(players: (Average & { position: Position })[], withKeepers = false): string {
   const values = players
@@ -374,7 +406,11 @@ export function ArchivedGameScreen({
                         {goals.length ? (
                           goals.map((goal) => (
                             <div className="archive-goal" key={goal.id}>
-                              <CircleDot size={14} aria-hidden="true" />
+                              {goal.kind === 'own_goal' ? (
+                                <OwnGoalMark />
+                              ) : (
+                                <CircleDot size={14} aria-hidden="true" />
+                              )}
                               <div>
                                 {goal.kind === 'own_goal' ? (
                                   goal.author_id ? (

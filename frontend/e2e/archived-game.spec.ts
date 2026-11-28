@@ -116,6 +116,12 @@ test('archived report shows frozen ratings, goals and metadata with private admi
   await expect(report.locator('thead .rating-mark')).toHaveCount(4)
   await expect(report.locator('.archive-goals')).toContainText([white.alias, black.alias])
   await expect(report.getByText('Автогол', { exact: true })).toBeVisible()
+  const ownGoalMark = report.getByRole('button', { name: 'Автогол', exact: true })
+  await expect(ownGoalMark).toHaveText('А')
+  await ownGoalMark.focus()
+  await expect(report.getByRole('tooltip')).toHaveText('Автогол')
+  await ownGoalMark.press('Escape')
+  await expect(report.getByRole('tooltip')).toHaveCount(0)
   expect(requests.some((path) => path.includes('/predictions') || path.includes('/auction'))).toBe(
     false,
   )

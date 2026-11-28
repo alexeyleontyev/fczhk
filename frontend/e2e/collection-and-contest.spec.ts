@@ -3,10 +3,7 @@ import { answerConfirmation } from './confirmation-helpers'
 import { expect, test } from './app-test'
 import type { Match, Player } from '../src/types'
 
-test('quick final score creates goal placeholders and preserves filled authors', async ({
-  page,
-  request,
-}) => {
+test('manual scores and compact goal rows can be edited together', async ({ page, request }) => {
   const admin = await (await request.post('/api/auth/demo/admin')).json()
   const member = await (await request.post('/api/auth/demo/player')).json()
   const headers = { Authorization: `Bearer ${admin.token}` }
@@ -15,11 +12,16 @@ test('quick final score creates goal placeholders and preserves filled authors',
     expect(response.ok(), await response.text()).toBe(true)
     return response.json()
   }
+  const players: Player[] = await (await request.get('/api/players', { headers })).json()
+  const teammate = players.find(
+    (player) =>
+      player.id !== admin.player.id && player.id !== member.player.id && !player.shared_keeper,
+  )!
   const starts = new Date(
     Date.UTC(1985, 0, 1) + Math.floor(Math.random() * 250) * 86400000,
   ).toISOString()
   let m = await send('/matches', { starts_at: starts, location: 'Быстрый счёт' })
-  for (const p of [admin.player, member.player])
+  for (const p of [admin.player, member.player, teammate])
     m = await send(`/matches/${m.id}/participants`, {
       version: m.version,
       player_id: p.id,
@@ -32,7 +34,10 @@ test('quick final score creates goal placeholders and preserves filled authors',
     {
       version: m.version,
       assignments: Object.fromEntries(
-        m.registrations.map((r: { id: number }, i: number) => [r.id, i ? 'black' : 'white']),
+        m.registrations.map((r: { id: number; player_id: number }) => [
+          r.id,
+          r.player_id === member.player.id ? 'black' : 'white',
+        ]),
       ),
     },
     'PUT',
@@ -42,49 +47,84 @@ test('quick final score creates goal placeholders and preserves filled authors',
   await page.goto(`/?game=${m.id}`)
   await page.getByRole('tab', { name: 'Итог', exact: true }).click()
   await page.getByRole('button', { name: 'Внести результат', exact: true }).click()
-  const form = page.getByRole('form', { name: 'Быстрый ввод счёта', exact: true })
+  const result = page.locator('.result-panel')
+  const white = result.getByRole('region', { name: '⚪ Белые', exact: true })
+  const black = result.getByRole('region', { name: '⚫ Чёрные', exact: true })
+  const whiteScore = result.getByLabel('Счёт белых', { exact: true })
+  const blackScore = result.getByLabel('Счёт чёрных', { exact: true })
+  const draft = (team: typeof white) => team.getByRole('group', { name: 'Новый гол', exact: true })
   async function setScore(white: number, black: number) {
-    await form.getByLabel('Счёт белых', { exact: true }).fill(String(white))
-    await form.getByLabel('Счёт чёрных', { exact: true }).fill(String(black))
-    await form.getByRole('button', { name: 'Создать записи голов', exact: true }).click()
+    await whiteScore.fill(String(white))
+    await blackScore.fill(String(black))
   }
-  await setScore(2, 1)
-  await expect(page.locator('.goal-editor')).toHaveCount(3)
-  const blackGoal = page.locator('.goal-editor').last()
-  await blackGoal.getByRole('checkbox', { name: 'Автогол', exact: true }).check()
-  await expect(
-    blackGoal.getByRole('combobox', { name: 'Голевая передача', exact: true }),
-  ).toHaveCount(0)
+  await setScore(8, 6)
+  await expect(result.locator('.goal-editor')).toHaveCount(2)
+  await result.getByRole('button', { name: 'Сохранить черновик', exact: true }).click()
+  await expect(result.locator('.scoreboard')).toContainText('8 : 6')
+  const scoreOnly = await (await request.get(`/api/matches/${m.id}/result`, { headers })).json()
+  expect(scoreOnly.goals).toHaveLength(14)
+  expect(
+    scoreOnly.goals.every(
+      (goal: { author_id: number | null; assist_id: number | null }) =>
+        goal.author_id === null && goal.assist_id === null,
+    ),
+  ).toBe(true)
+  await result.getByRole('button', { name: 'Исправить результат', exact: true }).click()
+  await expect(result.locator('.goal-editor')).toHaveCount(2)
+
+  const authorField = 'Автор гола'
+  const assistField = 'Голевая передача'
+  await draft(white).getByLabel(assistField, { exact: true }).selectOption(String(teammate.id))
+  const whiteGoal = white.getByRole('group', { name: 'Гол 1', exact: true })
+  await expect(draft(white)).toBeVisible()
+  const author = whiteGoal.getByLabel(authorField, { exact: true })
+  await author.selectOption(String(admin.player.id))
+  await expect(whiteGoal.getByLabel(assistField, { exact: true })).toHaveValue(String(teammate.id))
+  await expect(whiteScore).toHaveValue('8')
+  await expect(white).toContainText('Без автора и паса · 7')
+
+  await draft(black).getByLabel('Автогол', { exact: true }).check()
+  const blackGoal = black.getByRole('group', { name: 'Гол 1', exact: true })
+  await expect(blackGoal.getByLabel(assistField, { exact: true })).toHaveCount(0)
   await expect(
     blackGoal
-      .getByRole('combobox', { name: 'Автор гола', exact: true })
+      .getByLabel(authorField, { exact: true })
       .getByRole('option', { name: admin.player.alias, exact: true }),
   ).toHaveCount(1)
   await expect(
     blackGoal
-      .getByRole('combobox', { name: 'Автор гола', exact: true })
+      .getByLabel(authorField, { exact: true })
       .getByRole('option', { name: member.player.alias, exact: true }),
   ).toHaveCount(0)
-  await blackGoal.getByRole('checkbox', { name: 'Автогол', exact: true }).uncheck()
-  await expect(
-    blackGoal.getByRole('combobox', { name: 'Голевая передача', exact: true }),
-  ).toBeVisible()
-  const author = page
-    .locator('.goal-editor')
-    .first()
-    .getByRole('combobox', { name: 'Автор гола', exact: true })
-  await author.selectOption(String(admin.player.id))
+  await expect(blackScore).toHaveValue('6')
+  await blackGoal.getByRole('button', { name: 'Удалить гол 1', exact: true }).click()
+  await expect(blackScore).toHaveValue('5')
   await setScore(1, 0)
-  await expect(page.locator('.goal-editor')).toHaveCount(1)
+  await expect(result.locator('.goal-editor')).toHaveCount(3)
   await expect(author).toHaveValue(String(admin.player.id))
   await setScore(0, 0)
-  await expect(page.getByRole('alert')).toContainText(
-    'Сначала исправьте или удалите лишние события',
-  )
-  await expect(page.locator('.goal-editor')).toHaveCount(1)
+  await expect(result.getByRole('alert')).toContainText('Сначала удалите лишние записи')
+  await expect(
+    result.getByRole('button', { name: 'Сохранить черновик', exact: true }),
+  ).toBeDisabled()
+  await setScore(195, 6)
+  await expect(result.getByRole('alert')).toContainText('Всего допускается не более 200 голов')
   await setScore(8, 6)
-  await expect(page.locator('.goal-editor')).toHaveCount(14)
+  await expect(result.getByRole('alert')).toHaveCount(0)
+  await expect(result.locator('.goal-editor')).toHaveCount(3)
   await expect(author).toHaveValue(String(admin.player.id))
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    const centers = await whiteGoal.locator('select, label, button').evaluateAll((controls) =>
+      controls.map((control) => {
+        const { top, height } = control.getBoundingClientRect()
+        return top + height / 2
+      }),
+    )
+    expect(centers).toHaveLength(4)
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1)
+  }
   await answerConfirmation(
     page.getByRole('button', { name: 'Завершить матч', exact: true }),
     true,
@@ -93,9 +133,9 @@ test('quick final score creates goal placeholders and preserves filled authors',
   await expect(page.locator('.archive-scoreboard')).toContainText('8 : 6')
   const saved = await (await request.get(`/api/matches/${m.id}/result`, { headers })).json()
   expect(saved.goals).toHaveLength(14)
-  expect(
-    saved.goals.filter((g: { author_id: number | null }) => g.author_id === admin.player.id),
-  ).toHaveLength(1)
+  expect(saved.goals).toContainEqual(
+    expect.objectContaining({ author_id: admin.player.id, assist_id: teammate.id }),
+  )
 })
 
 test('player payment and administrator confirmation have independent green and red states', async ({

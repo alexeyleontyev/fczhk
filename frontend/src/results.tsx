@@ -1,5 +1,6 @@
 import { SectionTabs } from './section-tabs'
 import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
 import { api } from './api'
 import { SeasonSelect, seasonQuery, type SeasonFilter } from './seasons'
 import { percentTone } from './percent'
@@ -31,6 +32,149 @@ export type Result = {
 }
 const teams: Team[] = ['white', 'black']
 const label = (team: Team) => (team === 'white' ? '⚪ Белые' : '⚫ Чёрные')
+const maxGoals = 200
+
+function emptyGoal(team: Team): Goal {
+  return { id: crypto.randomUUID(), team, kind: 'goal', author_id: null, assist_id: null }
+}
+
+function hasGoalDetails(goal: Goal) {
+  return goal.kind === 'own_goal' || goal.author_id !== null || goal.assist_id !== null
+}
+
+function goalsWithScore(goals: Goal[], score: Result['score']) {
+  return teams.flatMap((team) => {
+    const forTeam = goals.filter((goal) => goal.team === team)
+    const events = forTeam.filter(hasGoalDetails)
+    events.push(
+      ...forTeam.filter((goal) => !hasGoalDetails(goal)).slice(0, score[team] - events.length),
+    )
+    while (events.length < score[team]) events.push(emptyGoal(team))
+    return events
+  })
+}
+
+function TeamGoalEditor({
+  team,
+  data,
+  goals,
+  score,
+  canAdd,
+  onChange,
+}: {
+  team: Team
+  data: Result
+  goals: Goal[]
+  score: number
+  canAdd: boolean
+  onChange: (goal: Goal, next: Goal | null) => void
+}) {
+  const [draft, setDraft] = useState(() => emptyGoal(team))
+  const unknown = data.goals.find((goal) => goal.team === team && !hasGoalDetails(goal))
+  const next = unknown ?? draft
+  const uncredited = score - goals.length
+
+  return (
+    <section className="team-goal-editor" aria-label={label(team)}>
+      <div className="team-goal-heading">
+        <h4>{label(team)}</h4>
+        {uncredited > 0 && <span className="caption muted">Без автора и паса · {uncredited}</span>}
+      </div>
+      {[...goals, ...(canAdd ? [next] : [])].map((goal, index) => {
+        const isDraft = goal.id === next.id
+        const ownGoal = goal.kind === 'own_goal'
+        const update = (change: Partial<Goal>) => {
+          const updated = { ...goal, ...change }
+          onChange(goal, updated)
+          if (goal.id === draft.id && hasGoalDetails(updated)) setDraft(emptyGoal(team))
+        }
+        return (
+          <div
+            className="goal-editor"
+            key={goal.id}
+            role="group"
+            aria-label={isDraft ? 'Новый гол' : `Гол ${index + 1}`}
+          >
+            <select
+              aria-label="Автор гола"
+              value={goal.author_id ?? ''}
+              onChange={(event) => {
+                const author = Number(event.target.value) || null
+                update({
+                  author_id: author,
+                  assist_id: goal.assist_id === author ? null : goal.assist_id,
+                })
+              }}
+            >
+              <option value="">{isDraft ? 'Автор' : 'Без автора'}</option>
+              {data.participants
+                .filter((person) => (ownGoal ? person.team !== team : person.team === team))
+                .map((person) => (
+                  <option key={person.player_id} value={person.player_id}>
+                    {person.alias}
+                  </option>
+                ))}
+            </select>
+            {ownGoal ? (
+              <span className="muted caption">Автогол</span>
+            ) : (
+              <select
+                aria-label="Голевая передача"
+                value={goal.assist_id ?? ''}
+                onChange={(event) => update({ assist_id: Number(event.target.value) || null })}
+              >
+                <option value="">{isDraft ? 'Пас' : 'Без паса'}</option>
+                {data.participants
+                  .filter(
+                    (person) =>
+                      person.player_id !== goal.author_id &&
+                      (person.team === team ||
+                        data.assist_team_switches?.some(
+                          (entry) =>
+                            entry.goal_id === goal.id &&
+                            entry.player_id === person.player_id &&
+                            entry.team === team,
+                        )),
+                  )
+                  .map((person) => (
+                    <option key={person.player_id} value={person.player_id}>
+                      {person.alias}
+                    </option>
+                  ))}
+              </select>
+            )}
+            <label className="goal-own-toggle" title="Автогол">
+              <input
+                type="checkbox"
+                aria-label="Автогол"
+                checked={ownGoal}
+                onChange={(event) =>
+                  update({
+                    kind: event.target.checked ? 'own_goal' : 'goal',
+                    author_id: null,
+                    assist_id: null,
+                  })
+                }
+              />
+              <span aria-hidden="true">А</span>
+            </label>
+            {!isDraft && (
+              <button
+                type="button"
+                className="icon-button goal-remove"
+                aria-label={`Удалить гол ${index + 1}`}
+                title="Удалить гол"
+                onClick={() => onChange(goal, null)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )
+      })}
+    </section>
+  )
+}
 
 export function MatchResult({
   match: m,
@@ -52,6 +196,7 @@ export function MatchResult({
   const [data, setData] = useState<Result | null>(null)
   const [editing, setEditing] = useState(initialEditing)
   const [error, setError] = useState('')
+  const [scoreInputs, setScoreInputs] = useState<Partial<Record<Team, string>>>({})
   useEffect(() => {
     if (editing && data) return // Background updates must not replace a result being edited.
     let current = true
@@ -82,57 +227,60 @@ export function MatchResult({
           participants: d.participants.map((p) => (p.player_id === id ? { ...p, ...change } : p)),
         },
     )
-  const updateGoal = (id: string, change: Partial<Goal>) =>
-    setData(
-      (d) => d && { ...d, goals: d.goals.map((g) => (g.id === id ? { ...g, ...change } : g)) },
-    )
-  const score = (team: Team) => data?.goals.filter((g) => g.team === team).length || 0
+  const recordedGoals = {
+    white: data?.goals.filter((goal) => goal.team === 'white' && hasGoalDetails(goal)) ?? [],
+    black: data?.goals.filter((goal) => goal.team === 'black' && hasGoalDetails(goal)) ?? [],
+  }
+  const score = {
+    white: Number(scoreInputs.white ?? data?.score.white ?? 0),
+    black: Number(scoreInputs.black ?? data?.score.black ?? 0),
+  }
+  const invalidTeam = teams.find(
+    (team) =>
+      !Number.isSafeInteger(score[team]) ||
+      score[team] < 0 ||
+      !/^\d*$/.test(scoreInputs[team] ?? ''),
+  )
+  const undercountedTeam = teams.find((team) => score[team] < recordedGoals[team].length)
+  const scoreError = invalidTeam
+    ? 'Введите счёт целыми числами от нуля.'
+    : undercountedTeam
+      ? `${label(undercountedTeam)} · Записано голов: ${recordedGoals[undercountedTeam].length}. Сначала удалите лишние записи.`
+      : score.white + score.black > maxGoals
+        ? `Всего допускается не более ${maxGoals} голов.`
+        : ''
+  const validScore = scoreError && data ? data.score : score
   const name = (id: number | null) => (
     <PlayerName
       playerId={id}
       alias={data?.participants.find((p) => p.player_id === id)?.alias || 'Автор неизвестен'}
     />
   )
-  function applyScore(white: number, black: number) {
+  function updateGoal(goal: Goal, next: Goal | null) {
     if (!data) return
-    if (white + black > 200) {
-      setError('Всего допускается не более 200 голов.')
-      return
-    }
-    const goals: Goal[] = []
-    for (const team of teams) {
-      const target = team === 'white' ? white : black
-      const current = data.goals.filter((goal) => goal.team === team)
-      const filled = current.filter(
-        (goal) => goal.kind === 'own_goal' || goal.author_id !== null || goal.assist_id !== null,
-      )
-      if (target < filled.length) {
-        setError(
-          `У команды «${team === 'white' ? 'Белые' : 'Чёрные'}» уже заполнены ${filled.length} голов. Сначала исправьте или удалите лишние события.`,
-        )
-        return
-      }
-      const keep = new Set(filled.map((goal) => goal.id))
-      for (const goal of current) if (keep.size < target) keep.add(goal.id)
-      goals.push(...current.filter((goal) => keep.has(goal.id)))
-      for (let i = current.length; i < target; i++)
-        goals.push({
-          id: crypto.randomUUID(),
-          team,
-          kind: 'goal',
-          author_id: null,
-          assist_id: null,
-        })
-    }
-    setData({ ...data, goals })
-    setError('')
+    const team = goal.team
+    const recorded = hasGoalDetails(goal)
+    const filled = next && hasGoalDetails(next)
+    if (!filled && !recorded) return
+    const total = filled
+      ? Math.max(validScore[team], recordedGoals[team].length + Number(!recorded))
+      : validScore[team] - 1
+    const nextScore = { ...validScore, [team]: total }
+    if (nextScore.white + nextScore.black > maxGoals) return
+    const goals =
+      filled && recorded
+        ? data.goals.map((event) => (event.id === goal.id ? next : event))
+        : data.goals.filter((event) => event.id !== goal.id)
+    if (filled && !recorded) goals.push(next)
+    setData({ ...data, score: nextScore, goals })
+    if (!scoreError) setScoreInputs({})
   }
   const save = async (completed: boolean) => {
-    if (!data) return
+    if (!data || scoreError) return
     if (
       completed &&
       !window.confirm(
-        `${data.completed ? 'Сохранить исправления результата?' : 'Завершить матч?'}\n${gameSummary(m)}\n\n⚪ Белые ${score('white')} : ${score('black')} Чёрные ⚫\nФактических участников: ${data.participants.length}.\n\nСтатистика игроков и очки прогнозистов обновятся. Пост с результатом будет поставлен в очередь публикации. Вернуть матч в черновик через интерфейс нельзя.`,
+        `${data.completed ? 'Сохранить исправления результата?' : 'Завершить матч?'}\n${gameSummary(m)}\n\n⚪ Белые ${score.white} : ${score.black} Чёрные ⚫\nФактических участников: ${data.participants.length}.\n\nСтатистика игроков и очки прогнозистов обновятся. Пост с результатом будет поставлен в очередь публикации. Вернуть матч в черновик через интерфейс нельзя.`,
       )
     )
       return
@@ -148,9 +296,10 @@ export function MatchResult({
             team,
             position,
           })),
-          goals: data.goals,
+          goals: goalsWithScore(data.goals, score),
         })
         setData(saved)
+        setScoreInputs({})
         setEditing(false)
         success = true
       },
@@ -173,17 +322,18 @@ export function MatchResult({
         <p>Загрузка результата…</p>
       ) : (
         <>
-          {data.exists || editing ? (
-            <div className="scoreboard" aria-label="Счёт матча">
-              <span>{label('white')}</span>
-              <strong>
-                {score('white')} : {score('black')}
-              </strong>
-              <span>{label('black')}</span>
-            </div>
-          ) : (
-            <p className="muted">Результат ещё не внесён.</p>
-          )}
+          {!editing &&
+            (data.exists ? (
+              <div className="scoreboard" aria-label="Счёт матча">
+                <span>{label('white')}</span>
+                <strong>
+                  {data.score.white} : {data.score.black}
+                </strong>
+                <span>{label('black')}</span>
+              </div>
+            ) : (
+              <p className="muted">Результат ещё не внесён.</p>
+            ))}
           {!editing && data.exists && (
             <>
               <details className="compact-explanation">
@@ -206,7 +356,7 @@ export function MatchResult({
               </details>
               <h3>Голы и передачи</h3>
               {!data.goals.length && <p className="muted">Без голов</p>}
-              {data.goals.map((g) => (
+              {data.goals.filter(hasGoalDetails).map((g) => (
                 <p key={g.id}>
                   {label(g.team)} · {name(g.author_id)}
                   {g.kind === 'own_goal' ? ' — автогол' : ''}
@@ -218,6 +368,16 @@ export function MatchResult({
                     : ''}
                 </p>
               ))}
+              {teams.map((team) => {
+                const uncredited = data.score[team] - recordedGoals[team].length
+                return (
+                  uncredited > 0 && (
+                    <p className="muted" key={team}>
+                      {label(team)} · Без автора и паса · {uncredited}
+                    </p>
+                  )
+                )
+              })}
             </>
           )}
           {admin && !editing && clock >= new Date(m.starts_at).getTime() && (
@@ -322,193 +482,69 @@ export function MatchResult({
                   </select>
                 </label>
               </details>
-              <h3>События матча</h3>
-              <form
-                className="quick-score"
-                aria-label="Быстрый ввод счёта"
-                key={`${score('white')}:${score('black')}`}
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  const values = new FormData(event.currentTarget)
-                  applyScore(Number(values.get('white')), Number(values.get('black')))
-                }}
-              >
-                <h4>Быстрый ввод счёта</h4>
-                <div className="prediction-inputs">
-                  <label>
-                    Счёт белых
+              <div className="result-score" role="group" aria-label="Счёт матча">
+                {teams.map((team) => (
+                  <label key={team}>
+                    {label(team)}
                     <input
-                      name="white"
-                      type="number"
-                      min={0}
-                      max={200}
-                      step={1}
-                      required
-                      defaultValue={score('white')}
+                      aria-label={team === 'white' ? 'Счёт белых' : 'Счёт чёрных'}
+                      aria-invalid={Boolean(scoreError) && scoreInputs[team] !== undefined}
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={scoreInputs[team] ?? data.score[team]}
+                      onChange={(event) =>
+                        setScoreInputs({ ...scoreInputs, [team]: event.target.value })
+                      }
+                      onBlur={() => {
+                        if (scoreError || scoreInputs[team] === undefined) return
+                        setData({ ...data, score })
+                        setScoreInputs({})
+                      }}
                     />
                   </label>
-                  <span>:</span>
-                  <label>
-                    Счёт чёрных
-                    <input
-                      name="black"
-                      type="number"
-                      min={0}
-                      max={200}
-                      step={1}
-                      required
-                      defaultValue={score('black')}
-                    />
-                  </label>
-                </div>
-                <button className="button secondary compact" type="submit">
-                  Создать записи голов
-                </button>
-                <p className="muted caption">
-                  Для каждого гола появится строка. Автора и передачу можно заполнить позже; уже
-                  заполненные события сохраняются.
-                </p>
-              </form>
-              <p className="muted caption">
-                Каждая строка добавляет один гол. Для неизвестного автора оставьте соответствующий
-                пункт. Счёт вычисляется автоматически.
-              </p>
-              {data.goals.map((g, index) => (
-                <div className="goal-editor" key={g.id}>
-                  <strong>Гол {index + 1}</strong>
-                  <label>
-                    Засчитать команде
-                    <select
-                      value={g.team}
-                      onChange={(e) =>
-                        updateGoal(g.id, {
-                          team: e.target.value as Team,
-                          author_id: null,
-                          assist_id: null,
-                        })
-                      }
-                    >
-                      {teams.map((t) => (
-                        <option key={t} value={t}>
-                          {label(t)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={g.kind === 'own_goal'}
-                      onChange={(e) =>
-                        updateGoal(g.id, {
-                          kind: e.target.checked ? 'own_goal' : 'goal',
-                          author_id: null,
-                          assist_id: null,
-                        })
-                      }
-                    />
-                    Автогол
-                  </label>
-                  {g.kind === 'own_goal' && (
-                    <p className="muted caption">Автор автогола — игрок противоположной команды.</p>
-                  )}
-                  <label>
-                    Автор гола
-                    <select
-                      value={g.author_id || ''}
-                      onChange={(e) =>
-                        updateGoal(g.id, {
-                          author_id: Number(e.target.value) || null,
-                          assist_id: g.assist_id === Number(e.target.value) ? null : g.assist_id,
-                        })
-                      }
-                    >
-                      <option value="">Автор неизвестен</option>
-                      {data.participants
-                        .filter((p) =>
-                          g.kind === 'own_goal' ? p.team !== g.team : p.team === g.team,
-                        )
-                        .map((p) => (
-                          <option key={p.player_id} value={p.player_id}>
-                            {p.alias}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  {g.kind === 'goal' && (
-                    <label>
-                      Голевая передача
-                      <select
-                        value={g.assist_id || ''}
-                        onChange={(e) =>
-                          updateGoal(g.id, { assist_id: Number(e.target.value) || null })
-                        }
-                      >
-                        <option value="">Без передачи / неизвестно</option>
-                        {data.participants
-                          .filter(
-                            (p) =>
-                              p.player_id !== g.author_id &&
-                              (p.team === g.team ||
-                                data.assist_team_switches?.some(
-                                  (s) =>
-                                    s.goal_id === g.id &&
-                                    s.player_id === p.player_id &&
-                                    s.team === g.team,
-                                )),
-                          )
-                          .map((p) => (
-                            <option key={p.player_id} value={p.player_id}>
-                              {p.alias}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                  )}
-                  <button
-                    className="text-button danger"
-                    onClick={() =>
-                      setData({ ...data, goals: data.goals.filter((x) => x.id !== g.id) })
-                    }
-                  >
-                    Удалить гол {index + 1}
-                  </button>
-                </div>
-              ))}
-              <div className="inline wrap">
-                {teams.map((t) => (
-                  <button
-                    key={t}
-                    className="button secondary compact"
-                    disabled={data.goals.length >= 200}
-                    onClick={() =>
-                      setData({
-                        ...data,
-                        goals: [
-                          ...data.goals,
-                          {
-                            id: crypto.randomUUID(),
-                            team: t,
-                            kind: 'goal',
-                            author_id: null,
-                            assist_id: null,
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    Гол: {label(t)}
-                  </button>
                 ))}
+              </div>
+              {scoreError && (
+                <p className="alert error" role="alert">
+                  {scoreError}
+                </p>
+              )}
+              <h3>Голы и передачи</h3>
+              <div className="team-goal-editors">
+                {teams.map((team) => {
+                  const total = validScore[team]
+                  return (
+                    <TeamGoalEditor
+                      key={team}
+                      team={team}
+                      data={data}
+                      goals={recordedGoals[team]}
+                      score={total}
+                      canAdd={
+                        total > recordedGoals[team].length ||
+                        validScore.white + validScore.black < maxGoals
+                      }
+                      onChange={updateGoal}
+                    />
+                  )
+                })}
               </div>
               <div className="divider" />
               <div className="inline wrap">
                 {!data.completed && (
-                  <button className="button secondary" onClick={() => void save(false)}>
+                  <button
+                    className="button secondary"
+                    disabled={Boolean(scoreError)}
+                    onClick={() => void save(false)}
+                  >
                     Сохранить черновик
                   </button>
                 )}
-                <button className="button" onClick={() => void save(true)}>
+                <button
+                  className="button"
+                  disabled={Boolean(scoreError)}
+                  onClick={() => void save(true)}
+                >
                   {data.completed ? 'Сохранить исправления' : 'Завершить матч'}
                 </button>
                 <button
@@ -516,6 +552,7 @@ export function MatchResult({
                   onClick={() =>
                     void run(async () => {
                       setData(await api<Result>(`/matches/${m.id}/result`))
+                      setScoreInputs({})
                       setEditing(false)
                       onDone?.()
                     })

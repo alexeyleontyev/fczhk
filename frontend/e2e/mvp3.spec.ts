@@ -45,14 +45,24 @@ test('mobile result: unknown goals, actual rosters, corrections and player stati
   await page.getByRole('tab', { name: 'Итог', exact: true }).click()
   const result = page.locator('.result-panel')
   await result.getByRole('button', { name: 'Внести результат', exact: true }).click()
-  await result.getByRole('button', { name: 'Гол: ⚪ Белые', exact: true }).click()
+  const whites = result.getByRole('region', { name: '⚪ Белые', exact: true })
+  const blacks = result.getByRole('region', { name: '⚫ Чёрные', exact: true })
+  const newGoal = { name: 'Новый гол', exact: true }
+  await whites
+    .getByRole('group', newGoal)
+    .getByRole('combobox', { name: 'Автор гола', exact: true })
+    .selectOption(String(white.id))
+  await expect(result.getByLabel('Счёт белых', { exact: true })).toHaveValue('1')
+  await expect(whites.getByRole('group', newGoal)).toBeVisible()
   await result.getByRole('button', { name: 'Сохранить черновик' }).click()
   await expect(result.getByText('Черновик', { exact: true })).toBeVisible()
   await expect(result).toHaveCount(1)
   await result.getByRole('button', { name: 'Исправить результат' }).click()
-  await result
-    .getByRole('combobox', { name: 'Автор гола', exact: true })
-    .selectOption(String(white.id))
+  await expect(
+    whites
+      .getByRole('group', { name: 'Гол 1', exact: true })
+      .getByRole('combobox', { name: 'Автор гола', exact: true }),
+  ).toHaveValue(String(white.id))
   const beforeCompletion = await send(`/matches/${m.id}`)
   await answerConfirmation(
     result.getByRole('button', { name: 'Завершить матч', exact: true }),
@@ -75,11 +85,16 @@ test('mobile result: unknown goals, actual rosters, corrections and player stati
     'Сохранён результат',
   )
   await page.getByRole('button', { name: 'Исправить результат', exact: true }).click()
-  await result.getByRole('button', { name: 'Гол: ⚫ Чёрные', exact: true }).click()
-  await result.getByRole('checkbox', { name: 'Автогол', exact: true }).last().check()
+  await blacks
+    .getByRole('group', newGoal)
+    .getByRole('checkbox', { name: 'Автогол', exact: true })
+    .check()
   await expect(
-    result.getByRole('combobox', { name: 'Автор гола', exact: true }).last(),
+    blacks
+      .getByRole('group', { name: 'Гол 1', exact: true })
+      .getByRole('combobox', { name: 'Автор гола', exact: true }),
   ).toHaveValue('')
+  await expect(result.getByLabel('Счёт чёрных', { exact: true })).toHaveValue('1')
   const beforeCorrection = await send(`/matches/${m.id}`)
   await answerConfirmation(
     result.getByRole('button', { name: 'Сохранить исправления', exact: true }),
