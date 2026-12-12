@@ -125,6 +125,22 @@ test('manual scores and compact goal rows can be edited together', async ({ page
     expect(centers).toHaveLength(4)
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1)
   }
+  await draft(black).getByLabel(authorField, { exact: true }).selectOption(String(member.player.id))
+  await draft(white).getByLabel(authorField, { exact: true }).selectOption(String(teammate.id))
+  await result.getByRole('button', { name: 'Сохранить черновик', exact: true }).click()
+  await expect(result.locator('.scoreboard')).toContainText('8 : 6')
+  const recorded = await (await request.get(`/api/matches/${m.id}/result`, { headers })).json()
+  expect(recorded.goals.slice(0, 3)).toEqual([
+    expect.objectContaining({ author_id: admin.player.id, assist_id: teammate.id }),
+    expect.objectContaining({ author_id: member.player.id }),
+    expect.objectContaining({ author_id: teammate.id }),
+  ])
+  await result.getByRole('button', { name: 'Исправить результат', exact: true }).click()
+  await expect(author).toHaveValue(String(admin.player.id))
+  await expect(
+    white.getByRole('group', { name: 'Гол 2', exact: true }).getByLabel(authorField),
+  ).toHaveValue(String(teammate.id))
+  await whiteGoal.getByLabel(assistField, { exact: true }).selectOption('')
   await answerConfirmation(
     page.getByRole('button', { name: 'Завершить матч', exact: true }),
     true,
@@ -133,9 +149,15 @@ test('manual scores and compact goal rows can be edited together', async ({ page
   await expect(page.locator('.archive-scoreboard')).toContainText('8 : 6')
   const saved = await (await request.get(`/api/matches/${m.id}/result`, { headers })).json()
   expect(saved.goals).toHaveLength(14)
-  expect(saved.goals).toContainEqual(
-    expect.objectContaining({ author_id: admin.player.id, assist_id: teammate.id }),
-  )
+  expect(saved.goals).toEqual([
+    { ...recorded.goals[0], assist_id: null },
+    ...recorded.goals.slice(1),
+  ])
+  const whiteGoals = page
+    .getByRole('region', { name: 'Белые: состав и голы' })
+    .locator('.archive-goal')
+  await expect(whiteGoals.nth(0)).toContainText(admin.player.alias)
+  await expect(whiteGoals.nth(1)).toContainText(teammate.alias)
 })
 
 test('player payment and administrator confirmation have independent green and red states', async ({

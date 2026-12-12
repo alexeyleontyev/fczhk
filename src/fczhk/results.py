@@ -26,7 +26,10 @@ def result_data(db, match):
         )
         goals = list(
             db.scalars(
-                select(ResultGoal).where(ResultGoal.match_id == match.id).order_by(ResultGoal.id)
+                select(ResultGoal)
+                .where(ResultGoal.match_id == match.id)
+                # Legacy results have no recorded order. Keep their previous display order.
+                .order_by(ResultGoal.goal_order.asc().nulls_last(), ResultGoal.id)
             )
         )
     else:
@@ -185,7 +188,10 @@ def save_result(db, actor, match, body, cfg):
     db.execute(delete(ResultGoal).where(ResultGoal.match_id == match.id))
     db.execute(delete(ResultParticipant).where(ResultParticipant.match_id == match.id))
     db.add_all(ResultParticipant(match_id=match.id, **p.model_dump()) for p in body.participants)
-    db.add_all(ResultGoal(match_id=match.id, **g.model_dump(mode="json")) for g in body.goals)
+    db.add_all(
+        ResultGoal(match_id=match.id, goal_order=index, **goal.model_dump(mode="json"))
+        for index, goal in enumerate(body.goals, start=1)
+    )
     result.completed, result.updated_at = body.completed, now()
     if body.completed:
         match.status = "completed"

@@ -42,15 +42,21 @@ function hasGoalDetails(goal: Goal) {
 }
 
 function goalsWithScore(goals: Goal[], score: Result['score']) {
-  return teams.flatMap((team) => {
-    const forTeam = goals.filter((goal) => goal.team === team)
-    const events = forTeam.filter(hasGoalDetails)
-    events.push(
-      ...forTeam.filter((goal) => !hasGoalDetails(goal)).slice(0, score[team] - events.length),
-    )
-    while (events.length < score[team]) events.push(emptyGoal(team))
-    return events
+  // Keep the order across teams, including existing score-only entries on an unchanged save.
+  const remaining = { ...score }
+  for (const goal of goals) {
+    if (hasGoalDetails(goal)) remaining[goal.team]--
+  }
+  const events = goals.filter((goal) => {
+    if (hasGoalDetails(goal)) return true
+    if (remaining[goal.team] <= 0) return false
+    remaining[goal.team]--
+    return true
   })
+  for (const team of teams) {
+    for (let i = 0; i < remaining[team]; i++) events.push(emptyGoal(team))
+  }
+  return events
 }
 
 function TeamGoalEditor({
@@ -270,7 +276,12 @@ export function MatchResult({
       filled && recorded
         ? data.goals.map((event) => (event.id === goal.id ? next : event))
         : data.goals.filter((event) => event.id !== goal.id)
-    if (filled && !recorded) goals.push(next)
+    if (filled && !recorded) {
+      // New details follow the last entered goal, before any remaining score-only entries.
+      let index = goals.length
+      while (index > 0 && !hasGoalDetails(goals[index - 1])) index--
+      goals.splice(index, 0, next)
+    }
     setData({ ...data, score: nextScore, goals })
     if (!scoreError) setScoreInputs({})
   }

@@ -370,6 +370,7 @@ class ResultGoal(Base):
     )
     match_id: Mapped[int] = mapped_column(ForeignKey("match_results.match_id"), primary_key=True)
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    goal_order: Mapped[int | None] = mapped_column()
     team: Mapped[str] = mapped_column(String(10))
     kind: Mapped[str] = mapped_column(String(10))
     author_id: Mapped[int | None] = mapped_column(ForeignKey("players.id"))

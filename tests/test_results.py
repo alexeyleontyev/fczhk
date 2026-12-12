@@ -1,5 +1,5 @@
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -120,7 +120,12 @@ def test_result_post_uses_actual_teams_and_events_and_replaces_outdated_posts(en
         event("white", kind="own_goal"),
         event("black"),
     ]
+    # Reverse UUID order so sorting by id would swap both teams' goals.
+    for index, goal in enumerate(reversed(body["goals"]), start=1):
+        goal["id"] = str(UUID(int=index))
     draft = call("PUT", f"/matches/{mid}/result", body)
+    assert draft["goals"] == body["goals"]
+    assert payload(call, mid)["goals"] == body["goals"]
     with factory() as db:
         assert not list(db.scalars(select(Publication)))
     body.update(version=draft["version"], completed=True)
@@ -131,9 +136,9 @@ def test_result_post_uses_actual_teams_and_events_and_replaces_outdated_posts(en
         assert "Белые 2 : 2 Чёрные" in post.text and "Ничья" in post.text
         white, black = post.text.split("\n⚪ Белые\n", 1)[1].split("\n⚫ Чёрные\n")
         assert "Администратор" in white and "🧤 Вратарь партнёр" in black
-        assert "⚽ Гость бомбардир · передача: Вратарь партнёр" in black
-        assert "⚽ автор не указан · передача: не указана" in black
-        assert "Автогол — Гость бомбардир" in white and "Автогол — автор не указан" in white
+        assert "1. ⚽ Гость бомбардир · передача: Вратарь партнёр" in black
+        assert "2. ⚽ автор не указан · передача: не указана" in black
+        assert "1. Автогол — Гость бомбардир" in white and "2. Автогол — автор не указан" in white
         original_id = post.id
     # A stale HTTP retry cannot create a second post.
     call("PUT", f"/matches/{mid}/result", body, expected=409)
@@ -146,6 +151,7 @@ def test_result_post_uses_actual_teams_and_events_and_replaces_outdated_posts(en
     body.update(version=unchanged["version"])
     body["goals"].append(event("white", ids["admin"]))
     corrected = call("PUT", f"/matches/{mid}/result", body)
+    assert payload(call, mid)["goals"] == body["goals"]
     with factory() as db:
         posts = list(db.scalars(select(Publication).order_by(Publication.id)))
         assert len(posts) == 2

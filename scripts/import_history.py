@@ -444,7 +444,7 @@ def import_games(
                         for name in team[position]
                     )
             switched_assists = []
-            for goal in game["goals"]:
+            for index, goal in enumerate(game["goals"], start=1):
                 key = (
                     f"{corrections['spreadsheet_id']}:{game['game_day']}:{goal['team']}:"
                     f"{goal['source_row']}:{goal['source_kind']}"
@@ -460,6 +460,7 @@ def import_games(
                     ResultGoal(
                         match_id=match.id,
                         id=goal_id,
+                        goal_order=index,
                         team=goal["team"],
                         kind=goal["kind"],
                         author_id=players[goal["author"]].id if goal["author"] else None,

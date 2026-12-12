@@ -72,6 +72,7 @@ def test_import_preserves_existing_ids_and_confirmed_assist_can_be_edited(env, c
         assert db.get(Player, env[4]["admin"]).alias == "Администратор"
         mid = match.id
     result = call("GET", f"/matches/{mid}/result")
+    assert [goal["team"] for goal in result["goals"]] == ["black", "white"]
     switch = result["assist_team_switches"][0]
     assert switch["player_id"] == env[4]["admin"]
     body = dict(

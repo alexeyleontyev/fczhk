@@ -54,7 +54,9 @@ def test_sheet_refresh_preserves_links_and_new_forecasts_and_is_idempotent(tmp_p
         ).scalar_one()
         db.add(MatchResult(match_id=mid, completed=True))
         db.flush()
-        db.add(ResultGoal(match_id=mid, id="goal", team="white", kind="goal"))
+        db.execute(
+            ResultGoal.__table__.insert().values(match_id=mid, id="goal", team="white", kind="goal")
+        )
         db.add_all(
             [
                 Prediction(
@@ -82,6 +84,7 @@ def test_sheet_refresh_preserves_links_and_new_forecasts_and_is_idempotent(tmp_p
     command.upgrade(config, "head")
     with factory() as db, db.begin():
         assert db.execute(text("SELECT * FROM predictions ORDER BY player_id")).all() == forecasts
+        assert db.get(ResultGoal, (mid, "goal")).goal_order is None
         assert db.scalar(select(func.count()).select_from(Player)) == people_count
         assert db.get(Player, mid_source).merged_into == target_id
         assert db.get(Player, target_id).alias == "Виталя Легенда 17"
