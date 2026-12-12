@@ -111,7 +111,9 @@ test('compact workspaces: one search, lazy ratings, circled metrics and details 
   }
   await page.getByRole('button', { name: 'Профиль', exact: true }).click()
   await page.getByRole('tab', { name: 'Настройки', exact: true }).click()
-  await expect(page.getByLabel('Игровой alias')).toBeVisible()
+  await page.getByRole('button', { name: /^Игровое имя/ }).click()
+  await expect(page.getByRole('textbox', { name: 'Игровое имя' })).toBeVisible()
+  await page.keyboard.press('Escape')
   await expect(page.locator('.statistics')).toBeHidden()
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
   await page.getByRole('tab', { name: 'Администраторы', exact: true }).click()

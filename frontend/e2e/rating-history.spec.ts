@@ -29,12 +29,13 @@ test('a real saved vote appears below averages, keeps zero and refreshes after a
   await page.getByLabel('Поиск игроков', { exact: true }).fill(alias)
   await page.locator('.catalog-person').getByRole('button', { name: alias, exact: true }).click()
   const profile = page.getByRole('dialog', { name: 'Профиль игрока', exact: true })
+  await page.getByText('Динамика по дням', { exact: true }).click()
   const graph = profile.getByRole('region', { name: 'Динамика общих оценок', exact: true })
   await expect(graph.locator('.rating-history-values b').first()).toHaveText('0')
   await expect(graph.locator('.rating-history-date')).toContainText('Оценщиков: 1')
   expect(
     await graph.evaluate((el) =>
-      Boolean(el.previousElementSibling?.classList.contains('rating-averages')),
+      Boolean(el.closest('details')?.previousElementSibling?.querySelector('.rating-averages')),
     ),
   ).toBe(true)
   await profile.getByRole('button', { name: 'Оценить игрока', exact: true }).click()
@@ -44,6 +45,7 @@ test('a real saved vote appears below averages, keeps zero and refreshes after a
   await editor.getByRole('button', { name: 'Сохранить оценку', exact: true }).click()
   await expect(editor.getByRole('button', { name: 'Сохранить оценку', exact: true })).toBeEnabled()
   await editor.getByRole('button', { name: 'Закрыть', exact: true }).click()
+  await page.getByText('Динамика по дням', { exact: true }).click()
   await expect(graph.locator('.rating-history-values b').first()).toHaveText('2,4')
   await expect(graph.locator('.rating-history-date')).toContainText('записей за день: 2')
   for (const width of [320, 390, 1440]) {
@@ -89,6 +91,7 @@ test('own profile supports daily dates, keyboard, keeper grades and dense histor
   await page.addInitScript((token) => sessionStorage.setItem('fczhk-session', token), auth.token)
   await page.goto('/')
   await page.getByRole('button', { name: 'Профиль', exact: true }).click()
+  await page.getByText('Динамика по дням', { exact: true }).click()
   const graph = page.getByRole('region', { name: 'Динамика общих оценок', exact: true })
   await expect(graph.locator('.rating-history-values b').first()).toHaveText('1,89')
   await expect(graph).not.toContainText('Оценщиков:')
@@ -121,6 +124,7 @@ test('own profile supports daily dates, keyboard, keeper grades and dense histor
   }
   await page.reload()
   await page.getByRole('button', { name: 'Профиль', exact: true }).click()
+  await page.getByText('Динамика по дням', { exact: true }).click()
   await expect(graph.locator('.rating-history-series path')).toHaveCount(2)
   await expect(graph.locator('.rating-history-series circle')).toHaveCount(0)
   await chart.focus()
@@ -155,6 +159,7 @@ test('history failures can be retried; empty and unchanged keeper histories stay
   await page.addInitScript((token) => sessionStorage.setItem('fczhk-session', token), auth.token)
   await page.goto('/')
   await page.getByRole('button', { name: 'Профиль', exact: true }).click()
+  await page.getByText('Динамика по дням', { exact: true }).click()
   const graph = page.getByRole('region', { name: 'Динамика общих оценок', exact: true })
   await expect(graph.getByRole('alert')).toContainText('История временно недоступна')
   fail = false
@@ -169,6 +174,7 @@ test('history failures can be retried; empty and unchanged keeper histories stay
   }
   await page.reload()
   await page.getByRole('button', { name: 'Профиль', exact: true }).click()
+  await page.getByText('Динамика по дням', { exact: true }).click()
   await expect(graph.locator('.rating-history-values b')).toHaveText('0')
   await expect(
     graph.getByRole('group', { name: 'Амплуа в истории оценок', exact: true }),

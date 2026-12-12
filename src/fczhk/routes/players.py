@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+from .. import avatars, profile_claims
 from .. import game_ratings as gr
-from .. import profile_claims
 from .. import rating_history as rh
 from .. import ratings as rt
 from .. import results as res
@@ -14,6 +15,7 @@ from ..guest_keepers import GUEST_KEEPER_ALIAS, LEGACY_KEEPER_ALIASES, SHARED_KE
 from ..models import (
     Match,
     Player,
+    PlayerAvatar,
     ProfileClaim,
 )
 
@@ -25,10 +27,16 @@ def router(ctx):
     current = ctx.current
     admin = ctx.admin
 
+    def own_profile(db, p):
+        return {
+            **public_player(p, cfg, own=True),
+            **avatars.metadata(db.get(PlayerAvatar, p.id), own=True),
+        }
+
     @app.get("/api/me")
     def me(p: Player = Depends(current), db: Session = Depends(db_dep, scope="function")):
         return {
-            **public_player(p, cfg, own=True),
+            **own_profile(db, p),
             "ratings": rt.public_averages(db, [p.id], has_admin_access(p, cfg))[p.id],
         }
 
@@ -44,7 +52,37 @@ def router(ctx):
         old = p.alias
         p.alias = body.alias
         svc.audit(db, p.id, "player.renamed", old=old, new=p.alias)
-        return public_player(p, cfg, own=True)
+        return own_profile(db, p)
+
+    @app.put("/api/me/avatar")
+    async def upload_avatar(request: Request, p: Player = Depends(current)):
+        content = bytearray()
+        async for part in request.stream():
+            if len(content) + len(part) > avatars.MAX_BYTES:
+                raise svc.DomainError("Выберите JPG или PNG размером до 5 МБ.", 413)
+            content.extend(part)
+        return await run_in_threadpool(avatars.set_custom, ctx.factory, p.id, content)
+
+    @app.delete("/api/me/avatar")
+    def remove_avatar(p: Player = Depends(current)):
+        return avatars.set_custom(ctx.factory, p.id, None)
+
+    @app.get("/api/players/{player_id}/avatar")
+    def avatar(
+        player_id: int,
+        v: str | None = None,
+        p: Player = Depends(current),
+        db: Session = Depends(db_dep, scope="function"),
+    ):
+        query = select(PlayerAvatar.content).where(PlayerAvatar.player_id == player_id)
+        if v is not None:
+            query = query.where(PlayerAvatar.image_hash == v)
+        image = db.scalar(query)
+        if not image:
+            raise svc.DomainError("Фото не найдено.", 404)
+        return Response(
+            image, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"}
+        )
 
     @app.get("/api/players")
     def players(p: Player = Depends(current), db: Session = Depends(db_dep, scope="function")):
@@ -58,8 +96,14 @@ def router(ctx):
             people.sort(key=lambda x: x.display_alias)
         averages = rt.public_averages(db, [x.id for x in people], has_admin_access(p, cfg))
         own = rt.catalog_own_ratings(db, p.id, [x.id for x in people])
+        photos = {a.player_id: a for a in db.scalars(select(PlayerAvatar))}
         return [
-            {**public_player(x, cfg), "ratings": averages[x.id], "my_ratings": own[x.id]}
+            {
+                **public_player(x, cfg),
+                **avatars.metadata(photos.get(x.id)),
+                "ratings": averages[x.id],
+                "my_ratings": own[x.id],
+            }
             for x in people
         ]
 

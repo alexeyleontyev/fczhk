@@ -1,15 +1,14 @@
 import { SectionTabs } from './section-tabs'
-import { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { CalendarDays, X } from 'lucide-react'
 import { api } from './api'
 import { SeasonSelect, seasonQuery, type SeasonFilter } from './seasons'
 import { percentTone } from './percent'
-import { TelegramIdentity } from './telegram-identity'
+import { ProfileHeader } from './profile-header'
 import { PlayerName } from './player-name'
 import { RatingAverages } from './ratings'
 import { PlayerReviews } from './player-reviews'
-import { RatingHistory } from './rating-history'
-import { Button } from './ui'
+import { Button, moduleUnavailable } from './ui'
 import { gameSummary } from './confirmation-summary'
 import type { Match, Player, Position, Run, Team, TelegramProfile } from './types'
 
@@ -569,6 +568,8 @@ export function MatchResult({
   )
 }
 
+const RatingHistory = lazy(() => import('./rating-history').catch(moduleUnavailable))
+
 type Stats = TelegramProfile & {
   player_id: number
   alias: string
@@ -620,6 +621,7 @@ export function PlayerStats({
   const [data, setData] = useState<Stats | null>(null)
   const [error, setError] = useState('')
   const [section, setSection] = useState('overview')
+  const [historyLoaded, setHistoryLoaded] = useState(false)
   useEffect(() => {
     let current = true
     setData(null)
@@ -676,16 +678,18 @@ export function PlayerStats({
   )
   return (
     <section className="statistics">
-      <div className={showIdentity ? 'section-title statistics-heading' : 'sr-only'}>
-        <h2>{data ? `Статистика: ${data.alias}` : 'Статистика'}</h2>
-        {data && onRate && data.player_id !== viewerId && (
-          <Button className="secondary compact" onClick={() => onRate(data.player_id)}>
-            Оценить игрока
-          </Button>
-        )}
-      </div>
-      {data && showIdentity && <TelegramIdentity {...data} />}
-      <SeasonSelect {...seasonFilter} />
+      <h2 className="sr-only">{data ? `Статистика: ${data.alias}` : 'Статистика'}</h2>
+      {data && showIdentity && (
+        <>
+          <ProfileHeader player={{ ...player, ...data, id: data.player_id }} />
+          {onRate && data.player_id !== viewerId && !player?.shared_keeper && (
+            <Button className="profile-rate" onClick={() => onRate(data.player_id)}>
+              Оценить игрока
+            </Button>
+          )}
+        </>
+      )}
+      {!data && <SeasonSelect {...seasonFilter} compact />}
       {error && (
         <p role="alert" className="alert error">
           {error}
@@ -695,6 +699,12 @@ export function PlayerStats({
         <>
           <SectionTabs
             label="Статистика игрока"
+            trailing={
+              <div className="profile-period">
+                <CalendarDays size={16} aria-hidden />
+                <SeasonSelect {...seasonFilter} compact />
+              </div>
+            }
             value={section}
             onChange={setSection}
             options={[
@@ -704,14 +714,10 @@ export function PlayerStats({
             ]}
           >
             <div hidden={section !== 'overview'}>
-              {' '}
               <div className="stats-grid">
                 {(
                   [
                     ['games', 'Игры'],
-                    ['wins', 'Победы'],
-                    ['draws', 'Ничьи'],
-                    ['losses', 'Поражения'],
                     ['goals', 'Голы'],
                     ['assists', 'Передачи'],
                   ] as const
@@ -731,6 +737,11 @@ export function PlayerStats({
                   </strong>
                   <span>Винрейт</span>
                 </div>
+              </div>
+              <div className="profile-outcomes">
+                <span>Победы <b>{data.wins}</b></span>
+                <span>Ничьи <b>{data.draws}</b></span>
+                <span>Поражения <b>{data.losses}</b></span>
               </div>
               {data.matches.length > 0 && (
                 <div className="recent-form" aria-label="Результаты последних игр">
@@ -756,7 +767,9 @@ export function PlayerStats({
                             aria-label={title}
                             title={title}
                             onClick={() => onMatch(match.match_id)}
-                          />
+                          >
+                            {outcome === 'win' ? 'В' : outcome === 'draw' ? 'Н' : 'П'}
+                          </button>
                         )
                       })}
                   </div>
@@ -765,14 +778,26 @@ export function PlayerStats({
               {player && !player.shared_keeper && (
                 <div className="profile-ratings">
                   <h3>Оценки игрока</h3>
-                  <RatingAverages player={player} />
-                  <RatingHistory key={playerId} playerId={playerId} />
-                  {viewerAdmin && onRate && (
-                    <Button className="ghost compact" onClick={() => onRate(data.player_id)}>
-                      История оценок
-                    </Button>
-                  )}
-                  <PlayerReviews key={playerId} playerId={playerId} />
+                  <div className="profile-group" key={playerId}>
+                    <details>
+                      <summary className="profile-row"><strong>Общие оценки</strong><span>Полевой · Вратарь</span></summary>
+                      <RatingAverages player={player} />
+                      {viewerAdmin && onRate && (
+                        <Button className="ghost compact" onClick={() => onRate(data.player_id)}>
+                          История оценок
+                        </Button>
+                      )}
+                    </details>
+                    <details onToggle={(e) => { if (e.currentTarget.open) setHistoryLoaded(true) }}>
+                      <summary className="profile-row">Динамика по дням</summary>
+                      {historyLoaded && (
+                        <Suspense fallback={<p role="status">Загружаем график…</p>}>
+                          <RatingHistory key={playerId} playerId={playerId} />
+                        </Suspense>
+                      )}
+                    </details>
+                    <PlayerReviews playerId={playerId} />
+                  </div>
                 </div>
               )}
             </div>

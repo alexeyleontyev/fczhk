@@ -2,6 +2,7 @@ import { RatingMark, RatingPair } from './rating-mark'
 import { RatingDelete } from './rating-delete'
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import { PlayerAvatar } from './player-avatar'
 import { PlayerName } from './player-name'
 import { DEFAULT_MIN_GAMES, filterPlayers } from './player-list-filters'
 import { CommunityRatingExplanation } from './community-rating-explanation'
@@ -381,6 +382,7 @@ export function RatingFlow({
         <>
           <div className="rating-subject">
             <div>
+              <PlayerAvatar player={person} />
               <span className="eyebrow">
                 {target ? 'КАРТОЧКА ИГРОКА' : `${Math.max(0, index) + 1} / ${eligible.length}`}
               </span>

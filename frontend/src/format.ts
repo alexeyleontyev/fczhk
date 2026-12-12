@@ -42,7 +42,8 @@ export const status = {
 }
 export const initial = (name: string) =>
   name
-    .split(' ')
-    .map((x) => x[0])
+    .trim()
+    .split(/\s+/)
+    .map((x) => Array.from(x)[0])
     .slice(0, 2)
     .join('')

@@ -73,7 +73,7 @@ function segmentedPath(points: (Coordinate | null)[]) {
   return segments.map(smoothPath).join(' ')
 }
 
-export function RatingHistory({ playerId }: { playerId: number }) {
+export default function RatingHistory({ playerId }: { playerId: number }) {
   const [data, setData] = useState<History | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -131,7 +131,6 @@ export function RatingHistory({ playerId }: { playerId: number }) {
     return () => observer.disconnect()
   }, [data, activePosition, period])
 
-  const heading = <h3>Динамика по дням</h3>
   const failure = error && (
     <p className="alert error" role="alert">
       {error}{' '}
@@ -143,7 +142,6 @@ export function RatingHistory({ playerId }: { playerId: number }) {
   if (!data)
     return (
       <section className="rating-history" aria-label="Динамика общих оценок">
-        {heading}
         {loading && (
           <p className="muted caption" role="status">
             Загружаем историю оценок…
@@ -156,7 +154,6 @@ export function RatingHistory({ playerId }: { playerId: number }) {
   if (!points.length)
     return (
       <section className="rating-history" aria-label="Динамика общих оценок">
-        {heading}
         {failure}
         <p className="muted caption">График появится после первой оценки.</p>
       </section>
@@ -211,7 +208,6 @@ export function RatingHistory({ playerId }: { playerId: number }) {
   return (
     <section className="rating-history" aria-label="Динамика общих оценок" aria-busy={loading}>
       <div className="rating-history-heading">
-        {heading}
         <span>Шкала 0–5</span>
       </div>
       <p className="muted caption">Последнее значение в каждый день с оценками</p>

@@ -1,16 +1,19 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { SectionTabs } from './section-tabs'
 import { api } from './api'
 import type { SeasonFilter } from './seasons'
 import { PlayerStats } from './results'
-import { initial } from './format'
-import { Button } from './ui'
+import { Button, Modal, moduleUnavailable } from './ui'
 import { ProfileLink } from './profile-link'
-import { TelegramIdentity } from './telegram-identity'
+import { ProfileHeader } from './profile-header'
 import type { Player, Run } from './types'
+
+const AvatarEditor = lazy(() => import('./avatar-editor').catch(moduleUnavailable))
 
 export function ProfileScreen({
   me,
+  modal,
+  setModal,
   busy,
   run,
   openGame,
@@ -20,6 +23,8 @@ export function ProfileScreen({
   ...seasonFilter
 }: SeasonFilter & {
   me: Player
+  modal: string | null
+  setModal: (name: string | null) => void
   busy: boolean
   run: Run
   openGame: (id: number) => void
@@ -28,71 +33,92 @@ export function ProfileScreen({
   players: Player[]
 }) {
   const [section, setSection] = useState('stats')
-  const isAdmin = Boolean(me.is_admin)
+  const close = () => setModal(null)
+  const photo = () => setModal('profile-photo')
   return (
-    <>
-      <div className="page-heading">
-        <div><div className="eyebrow">Мой профиль</div>
-        <h1>{me.alias}</h1><p className="folio-meta">{me.is_owner ? 'Владелец' : isAdmin ? 'Администратор' : 'Игрок клуба'}</p></div>
-      </div>
-      <section className="panel profile-panel">
-        <div className="profile-identity">
-          <span className="avatar large">{initial(me.alias)}</span>
-          <TelegramIdentity {...me} />
+    <section className="club-profile">
+      <ProfileHeader player={me} editPhoto={photo} />
+      <SectionTabs
+        label="Разделы профиля"
+        value={section}
+        onChange={setSection}
+        options={[
+          { value: 'stats', label: 'Статистика' },
+          { value: 'settings', label: 'Настройки' },
+        ]}
+      >
+        <div hidden={section !== 'stats'}>
+          <PlayerStats
+            playerId={me.id}
+            player={me}
+            viewerId={me.id}
+            showIdentity={false}
+            onMatch={openGame}
+            onPlayer={openStats}
+            {...seasonFilter}
+          />
         </div>
-        <SectionTabs
-          label="Разделы профиля"
-          value={section}
-          onChange={setSection}
-          options={[
-            { value: 'stats', label: 'Статистика' },
-            { value: 'settings', label: 'Настройки' },
-          ]}
-        >
-          <div hidden={section !== 'stats'}>
-            <PlayerStats
-              playerId={me.id}
-              player={me}
-              viewerId={me.id}
-              showIdentity={false}
-              onMatch={openGame}
-              onPlayer={openStats}
-              {...seasonFilter}
-            />
+        <div hidden={section !== 'settings'}>
+          <div className="profile-group">
+            <button type="button" className="profile-row" onClick={photo}>
+              Фото профиля
+              <span>
+                {me.avatar_hash ? 'Своё фото' : me.telegram_photo_url ? 'Из Telegram' : 'Инициалы'}
+              </span>
+            </button>
+            <button type="button" className="profile-row" onClick={() => setModal('profile-name')}>
+              Игровое имя <span>{me.alias}</span>
+            </button>
+            <ProfileLink players={players} open={modal === 'profile-history'} setModal={setModal} />
           </div>
-          <div hidden={section !== 'settings'}>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const alias = new FormData(e.currentTarget).get('alias')
-                void run(() => api('/me', 'PATCH', { alias }), 'Имя обновлено')
-              }}
-            >
-              <label>
-                Игровой alias
-                <input
-                  key={me.alias}
-                  name="alias"
-                  defaultValue={me.alias}
-                  required
-                  minLength={2}
-                  maxLength={60}
-                />
-              </label>
-              <Button type="submit" disabled={busy}>
-                Сохранить имя
-              </Button>
-            </form>
-            <p className="muted caption">
-              Ваше имя в заявках и составах. Профиль привязан к аккаунту Telegram.
-            </p>
-            <ProfileLink players={players} />
-          </div>
-        </SectionTabs>
-        <Button className="secondary" onClick={() => void run(logout)} disabled={busy}>
-          Выйти из аккаунта
-        </Button>
-      </section>
-    </>
+          <button
+            type="button"
+            className="profile-logout"
+            onClick={() => setModal('profile-exit')}
+            disabled={busy}
+          >
+            Выйти из аккаунта
+          </button>
+        </div>
+      </SectionTabs>
+      {modal === 'profile-photo' && (
+        <Modal title="Фото профиля" close={close}>
+          <Suspense fallback={<p role="status">Открываем редактор…</p>}>
+            <AvatarEditor me={me} busy={busy} run={run} close={close} />
+          </Suspense>
+        </Modal>
+      )}
+      {modal === 'profile-name' && (
+        <Modal title="Игровое имя" close={close}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const alias = new FormData(e.currentTarget).get('alias')
+              void run(async () => {
+                await api('/me', 'PATCH', { alias })
+                close()
+              }, 'Имя обновлено')
+            }}
+          >
+            <label>
+              Игровое имя
+              <input name="alias" defaultValue={me.alias} required minLength={2} maxLength={60} />
+            </label>
+            <p className="muted caption">Так вас увидят в заявках и составах.</p>
+            <Button type="submit" disabled={busy}>
+              Сохранить имя
+            </Button>
+          </form>
+        </Modal>
+      )}
+      {modal === 'profile-exit' && (
+        <Modal title="Выход из профиля" close={close}>
+          <p>Выйти из аккаунта на этом устройстве?</p>
+          <Button className="secondary" disabled={busy} onClick={() => void run(logout)}>
+            Выйти
+          </Button>
+        </Modal>
+      )}
+    </section>
   )
 }

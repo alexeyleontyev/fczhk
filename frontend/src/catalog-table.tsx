@@ -79,7 +79,7 @@ function CatalogRow({
     <Fragment>
       <tr className={`catalog-person ${draft ? 'rating-dirty' : ''}`}>
         <td className="catalog-name">
-          <PlayerName playerId={p.id} alias={p.alias} />
+          <PlayerName avatar playerId={p.id} alias={p.alias} />
           {p.id === me.id && <small className="muted">Это вы</small>}
           {p.shared_keeper && <small className="muted">Общая карточка</small>}
           {editable && current && !current.withdrawn && (

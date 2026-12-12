@@ -31,10 +31,12 @@ export function Button({
 
 export function Modal({
   title,
+  heading,
   children,
   close,
 }: {
   title: string
+  heading?: string
   children: ReactNode
   close: () => void
 }) {
@@ -81,7 +83,7 @@ export function Modal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="section-title modal-heading">
-          <h2>{title}</h2>
+          <h2>{heading ?? title}</h2>
           <button className="icon-button" aria-label="Закрыть" onClick={close}>
             <X />
           </button>
@@ -90,6 +92,16 @@ export function Modal({
       </section>
     </div>
   )
+}
+
+export function moduleUnavailable() {
+  return {
+    default: () => (
+      <p className="alert error" role="alert">
+        Не удалось загрузить раздел. Проверьте соединение и обновите страницу.
+      </p>
+    ),
+  }
 }
 
 export function Empty({ title, text }: { title: string; text: string }) {

@@ -45,6 +45,7 @@ import type { Match, Template, History, Run } from './types'
 import './style.css'
 import './protocol.css'
 import './atlas.css'
+import './profile.css'
 
 function App() {
   const {
@@ -412,6 +413,8 @@ function App() {
         )}
         {tab === 'profile' && (
           <ProfileScreen
+            modal={modal}
+            setModal={setModal}
             me={me}
             busy={busy}
             run={run}
@@ -484,14 +487,14 @@ function App() {
           </>
         )}
       </main>
-      <footer className="club-utilities">
-        <div className="user-chip">
+      <footer className="club-utilities" hidden={tab === 'profile' && !demo}>
+        {tab !== 'profile' && <div className="user-chip">
           <span className="avatar small">{initial(me.alias)}</span>
           <div>
             <PlayerName playerId={me.id} alias={me.alias} />
             <small>{me.is_owner ? 'Владелец' : isAdmin ? 'Администратор' : 'Игрок'}</small>
           </div>
-        </div>
+        </div>}
         {['game', 'lineup', 'field', 'prediction', 'auction'].includes(tab) && lastUpdated && (
           <div
             className={`sync-status ${syncError ? 'error' : ''}`}
@@ -578,7 +581,7 @@ function App() {
         </div>
       )}
       {modal === 'stats' && statsTarget && (
-        <Modal title="Профиль игрока" close={() => setModal(null)}>
+        <Modal title="Профиль игрока" heading="Жёлтый Колобок" close={() => setModal(null)}>
           <PlayerStats
             playerId={statsTarget}
             player={players.find((p) => p.id === statsTarget)}

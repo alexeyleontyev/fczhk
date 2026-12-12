@@ -129,7 +129,9 @@ test('season filter follows statistics, player profile, archive and predictions'
     .toBe(true)
   await page.getByRole('button', { name: 'Профиль', exact: true }).click()
   await page.getByRole('combobox', { name: 'Период статистики', exact: true }).selectOption('')
+  await page.getByRole('tab', { name: 'Настройки', exact: true }).click()
   await page.getByRole('button', { name: 'Выйти из аккаунта', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Выйти', exact: true }).click()
   await page.getByRole('button', { name: 'Войти игроком', exact: true }).click()
   await page.getByRole('button', { name: 'Игроки', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Период статистики', exact: true })).toHaveValue(

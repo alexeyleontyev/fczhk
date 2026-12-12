@@ -142,6 +142,7 @@ class BrowserAuth:
             id=telegram_id,
             first_name=claims["name"],
             username=claims.get("preferred_username"),
+            photo_url=claims.get("picture"),
         )
 
     def clear(self, response):

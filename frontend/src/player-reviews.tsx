@@ -28,7 +28,7 @@ export function PlayerReviews({ playerId }: { playerId: number }) {
         if (event.currentTarget.open && !data && !loading) void load()
       }}
     >
-      <summary>Как оценили другие игроки</summary>
+      <summary className="profile-row">Как оценили другие игроки</summary>
       {data && (
         <p className="muted caption review-inclusion-note">
           Статус показывает участие каждой оценки в текущем общем рейтинге. Усечение не означает,

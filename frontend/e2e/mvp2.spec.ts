@@ -113,6 +113,7 @@ test('admin can see authors and rating history without self-rating', async ({ pa
     .locator('.catalog-person')
     .getByRole('button', { name: 'Алексей', exact: true })
     .click()
+  await page.getByRole('dialog').getByText('Общие оценки', { exact: true }).click()
   await page
     .getByRole('dialog')
     .getByRole('button', { name: 'История оценок', exact: true })

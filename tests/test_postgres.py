@@ -29,6 +29,39 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize("pg", ["ce6a4d1f805b"], indirect=True)
+def test_avatar_migration_and_concurrent_first_photo(pg):
+    from fczhk.avatars import set_custom, sync_telegram
+    from fczhk.models import PlayerAvatar
+    from tests.test_avatars import photo
+
+    factory, pid = pg
+    config = Config("alembic.ini")
+    with factory.kw["bind"].begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+        command.upgrade(config, "head")
+    url = "https://t.me/i/userpic/320/alex.jpg"
+
+    def login():
+        with factory() as db, db.begin():
+            sync_telegram(db, pid, url)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        upload = pool.submit(set_custom, factory, pid, photo())
+        pool.submit(login).result()
+        version = upload.result()["avatar_hash"]
+
+    with factory() as db:
+        avatar = db.get(PlayerAvatar, pid)
+        assert avatar.telegram_url == url and avatar.image_hash == version
+        assert avatar.content and db.get(Player, pid).alias == "Тестовый игрок"
+    with pytest.raises(ValueError, match="потере данных"), factory.kw["bind"].begin() as conn:
+        config.attributes["connection"] = conn
+        command.downgrade(config, "ce6a4d1f805b")
+    assert set_custom(factory, pid, None) == {"telegram_photo_url": url}
+
+
 @pytest.mark.parametrize("pg", ["c8e4a1b2906d"], indirect=True)
 def test_rating_withdrawal_migration_preserves_votes_and_blocks_history_loss(pg):
     from alembic.autogenerate import compare_metadata

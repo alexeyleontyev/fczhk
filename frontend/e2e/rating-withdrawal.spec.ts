@@ -43,6 +43,7 @@ test('an empty rating day creates a gap, while a later real zero remains visible
   await page.getByRole('button', { name: 'Игроки', exact: true }).click()
   await page.getByLabel('Поиск игроков').fill(guest.alias)
   await page.locator('.catalog-person .player-name').click()
+  await page.getByText('Динамика по дням', { exact: true }).click()
   const history = page.getByRole('region', { name: 'Динамика общих оценок' })
   await expect(history.locator('.rating-history-series.attack circle')).toHaveCount(2)
   expect(

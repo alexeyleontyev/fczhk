@@ -24,6 +24,7 @@ test('community rule and per-score inclusion are visible in catalog, profiles an
   await page.getByLabel('Поиск игроков', { exact: true }).fill(alias)
   await page.locator('.catalog-person').getByRole('button', { name: alias, exact: true }).click()
   const profile = page.getByRole('dialog', { name: 'Профиль игрока', exact: true })
+  await page.getByText('Общие оценки', { exact: true }).click()
   await profile.getByText('Как считаются общие оценки', { exact: true }).click()
   await expect(profile).toContainText('При 1–4 оценках считаем обычное среднее')
   await profile.getByText('Как оценили другие игроки', { exact: true }).click()

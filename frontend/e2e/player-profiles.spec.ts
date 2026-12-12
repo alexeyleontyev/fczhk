@@ -195,6 +195,7 @@ test('catalog names open profiles by keyboard and ratings are part of the statis
   await expect(
     profile.getByRole('heading', { name: `Статистика: ${person.alias}`, exact: true }),
   ).toBeVisible()
+  await page.getByText('Общие оценки', { exact: true }).click()
   const averages = profile.getByLabel(`Средние оценки: ${person.alias}`, { exact: true })
   await expect(averages).toContainText('0')
   await expect(averages).toContainText('4,2')
@@ -215,6 +216,7 @@ test('catalog names open profiles by keyboard and ratings are part of the statis
     'Настройки',
   ])
   await expect(page.locator('.profile-ratings')).toContainText('Оценки игрока')
+  await page.getByText('Общие оценки', { exact: true }).click()
   await expect(page.getByLabel(`Средние оценки: ${me.alias}`, { exact: true })).toContainText('4,2')
   await page.getByRole('tab', { name: 'Настройки', exact: true }).click()
   await expect(page.locator('.profile-ratings')).toBeHidden()

@@ -9,7 +9,7 @@ from time import monotonic
 from fastapi import Depends, Header
 from starlette.concurrency import run_in_threadpool
 
-from . import auth
+from . import auth, avatars
 from .browser_auth import BrowserAuth
 from .db import now
 from .models import LoginSession, Player
@@ -104,8 +104,12 @@ class HttpContext:
     def finish_login(self, user):
         with self.factory() as db, db.begin():
             player = auth.player_for_telegram(db, user.id, user.first_name, user.username)
+            avatar = avatars.sync_telegram(db, player.id, getattr(user, "photo_url", None))
             result = dict(
                 token=auth.create_session(db, self.cfg, player),
-                player=auth.public_player(player, self.cfg, own=True),
+                player={
+                    **auth.public_player(player, self.cfg, own=True),
+                    **avatars.metadata(avatar, own=True),
+                },
             )
         return result

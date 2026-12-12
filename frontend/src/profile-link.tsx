@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
-import { Button } from './ui'
+import { Button, Modal } from './ui'
 import type { Player } from './types'
 import { PlayerName } from './player-name'
 
@@ -12,7 +12,15 @@ export type Claim = {
   status: 'pending' | 'accepted' | 'rejected'
 }
 
-export function ProfileLink({ players }: { players: Player[] }) {
+export function ProfileLink({
+  players,
+  open,
+  setModal,
+}: {
+  players: Player[]
+  open: boolean
+  setModal: (name: string | null) => void
+}) {
   const [claim, setClaim] = useState<Claim | null>(null)
   const [guest, setGuest] = useState('')
   const [search, setSearch] = useState('')
@@ -43,61 +51,82 @@ export function ProfileLink({ players }: { players: Player[] }) {
     }
   }
   return (
-    <section className="profile-link">
-      <h3>Моя история игр</h3>
-      <p>
-        Если вы уже играли в клубе, выберите свою прежнюю карточку. Администратор проверит связь и
-        объединит статистику. После подтверждения ваш игровой alias будет взят из исторической
-        карточки.
-      </p>
-      {error && (
-        <p role="alert" className="alert error">
-          {error}
-        </p>
+    <>
+      <button type="button" className="profile-row" onClick={() => setModal('profile-history')}>
+        Моя история игр
+        <span>
+          {claim?.status === 'accepted'
+            ? 'Привязана'
+            : claim?.status === 'pending'
+              ? 'На проверке'
+              : claim?.status === 'rejected'
+                ? 'Отклонена'
+                : 'Привязать'}
+        </span>
+      </button>
+      {open && (
+        <Modal title="Моя история игр" close={() => setModal(null)}>
+          <section className="profile-link">
+            <p>
+              Если вы уже играли в клубе, выберите свою прежнюю карточку. Администратор проверит
+              связь и объединит статистику. После подтверждения ваше игровое имя будет взято из
+              исторической карточки.
+            </p>
+            {error && (
+              <p role="alert" className="alert error">
+                {error}
+              </p>
+            )}
+            {claim && (
+              <p role="status">
+                {claim.status === 'pending'
+                  ? 'Ожидает подтверждения'
+                  : claim.status === 'accepted'
+                    ? 'Карточка привязана'
+                    : 'Заявка отклонена'}
+                :{' '}
+                <PlayerName
+                  playerId={claim.status === 'accepted' ? claim.player_id : claim.guest_id}
+                  alias={claim.guest}
+                />
+              </p>
+            )}
+            {claim?.status !== 'accepted' && (
+              <>
+                <label>
+                  Поиск исторической карточки
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} />
+                </label>
+                <label>
+                  Моя прежняя карточка
+                  <select value={guest} onChange={(e) => setGuest(e.target.value)}>
+                    <option value="">Выберите своё имя</option>
+                    {players
+                      .filter(
+                        (p) =>
+                          p.guest &&
+                          !p.shared_keeper &&
+                          p.alias.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
+                      )
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.alias}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <Button
+                  disabled={busy || !guest}
+                  className="secondary"
+                  onClick={() => void submit()}
+                >
+                  Запросить привязку
+                </Button>
+              </>
+            )}
+          </section>
+        </Modal>
       )}
-      {claim && (
-        <p role="status">
-          {claim.status === 'pending'
-            ? 'Ожидает подтверждения'
-            : claim.status === 'accepted'
-              ? 'Карточка привязана'
-              : 'Заявка отклонена'}
-          :{' '}
-          <PlayerName
-            playerId={claim.status === 'accepted' ? claim.player_id : claim.guest_id}
-            alias={claim.guest}
-          />
-        </p>
-      )}
-      {claim?.status !== 'accepted' && (
-        <>
-          <label>
-            Поиск исторической карточки
-            <input value={search} onChange={(e) => setSearch(e.target.value)} />
-          </label>
-          <label>
-            Моя прежняя карточка
-            <select value={guest} onChange={(e) => setGuest(e.target.value)}>
-              <option value="">Выберите своё имя</option>
-              {players
-                .filter(
-                  (p) =>
-                    p.guest &&
-                    !p.shared_keeper &&
-                    p.alias.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
-                )
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.alias}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <Button disabled={busy || !guest} className="secondary" onClick={() => void submit()}>
-            Запросить привязку
-          </Button>
-        </>
-      )}
-    </section>
+    </>
   )
 }

@@ -1,6 +1,6 @@
 import { api } from './api'
 import { Button } from './ui'
-import { date, time, initial } from './format'
+import { date, time } from './format'
 import type { Entry, Match, Position, Run } from './types'
 import { PlayerName } from './player-name'
 import { PaymentStatus } from './payment-status'
@@ -107,10 +107,9 @@ export function Roster({
           {group.rows.map((r) => (
             <div className={`roster-row ${main(r) ? '' : 'reserve-row'}`} key={r.id}>
               <span className="number">{r.queue.toString().padStart(2, '0')}</span>
-              <span className="avatar">{initial(r.alias)}</span>
               <div className="roster-name">
                 <strong>
-                  <PlayerName playerId={r.player_id} alias={r.alias} />{' '}
+                  <PlayerName avatar playerId={r.player_id} alias={r.alias} />{' '}
                   {r.position === 'keeper' && <span className="guest-label">вратарь</span>}
                   {r.guest && <span className="guest-label">гость</span>}
                 </strong>

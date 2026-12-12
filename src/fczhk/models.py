@@ -42,6 +42,14 @@ class Player(Base):
         return GUEST_KEEPER_ALIAS if self.shared_keeper else self.alias
 
 
+class PlayerAvatar(Base):
+    __tablename__ = "player_avatars"
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"), primary_key=True)
+    telegram_url: Mapped[str | None] = mapped_column(Text)
+    image_hash: Mapped[str | None] = mapped_column(String(64))
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+
+
 class LoginSession(Base):
     __tablename__ = "login_sessions"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)

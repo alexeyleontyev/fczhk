@@ -17,6 +17,8 @@ export type Player = TelegramProfile & {
   alias: string
   guest: boolean
   shared_keeper?: boolean
+  avatar_hash?: string
+  telegram_photo_url?: string
   is_admin?: boolean
   is_owner?: boolean
   ratings?: { field: Average; keeper: Average }

@@ -7,12 +7,14 @@ export function SectionTabs<T extends string>({
   value,
   options,
   onChange,
+  trailing,
   children,
 }: {
   label: string
   value: T
   options: readonly { value: T; label: string }[]
   onChange: (value: T) => void
+  trailing?: ReactNode
   children?: ReactNode
 }) {
   const id = useId()
@@ -54,6 +56,7 @@ export function SectionTabs<T extends string>({
         ))}
         <span ref={indicator.line} className="section-indicator" aria-hidden="true" />
       </nav>
+      {trailing}
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${selected.value}`}>
         {children}
       </div>

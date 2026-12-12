@@ -15,19 +15,24 @@ export function defaultSeason(seasons: string[], at = new Date()) {
   return seasons.includes(year) ? year : (seasons[0] ?? '')
 }
 
-export function SeasonSelect({ season, seasons, onSeason }: SeasonFilter) {
+export function SeasonSelect({
+  season,
+  seasons,
+  onSeason,
+  compact,
+}: SeasonFilter & { compact?: boolean }) {
   return (
     <label className="season-filter">
-      <span>Период</span>
+      {!compact && <span>Период</span>}
       <select
         aria-label="Период статистики"
         value={season}
         onChange={(e) => onSeason(e.target.value)}
       >
-        <option value="">Общая · все сезоны</option>
+        <option value="">{compact ? 'Все сезоны' : 'Общая · все сезоны'}</option>
         {seasons.map((value) => (
           <option key={value} value={value}>
-            Сезон {value}
+            {compact ? value : `Сезон ${value}`}
           </option>
         ))}
       </select>

@@ -70,6 +70,7 @@ export function useClubData() {
           p.startsWith('/players') ||
           p.startsWith('/administrators') ||
           p === '/me' ||
+          p === '/me/avatar' ||
           p.includes('profile-claim'),
       )
     const matchChanged =

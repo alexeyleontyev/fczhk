@@ -77,6 +77,15 @@ def finish(client, signing_key, challenge_nonce, **overrides):
     )
 
 
+def test_browser_photo_from_verified_id_token(browser, signing_key):
+    client, _ = browser
+    picture = "https://cdn4.telesco.pe/file/avatar.jpg"
+    result = finish(client, signing_key, start(client), picture=picture)
+    assert result.json()["player"]["telegram_photo_url"] == picture
+    result = finish(client, signing_key, start(client), picture="https://t.me.invalid/a")
+    assert "telegram_photo_url" not in result.json()["player"]
+
+
 def test_browser_login_reuses_profile_and_clears_challenge(browser, env, signing_key):
     client, member = browser
     nonce = start(client)
