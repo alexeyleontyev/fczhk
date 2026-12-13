@@ -34,6 +34,9 @@ services:
     environment:
       # Port 8000 is accessible only inside Docker; Caddy sanitizes X-Forwarded-For.
       FCZHK_FORWARDED_ALLOW_IPS: "*"
+      FCZHK_QUIZ_MEDIA_DIR: /app/quiz-media
+    volumes:
+      - quiz_media:/app/quiz-media
     command: ["/app/.venv/bin/fczhk", "serve"]
     expose: ["8000"]
     depends_on:
@@ -98,5 +101,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  quiz_media:
   postgres_data:
   caddy_data:

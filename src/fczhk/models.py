@@ -596,3 +596,51 @@ class ProfileClaim(Base):
     guest_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
     status: Mapped[str] = mapped_column(String(15), default="pending")
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class QuizAccess(Base):
+    __tablename__ = "quiz_access"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mode: Mapped[str] = mapped_column(String(12))
+    hosts: Mapped[list[int]] = mapped_column(JSON)
+    testers: Mapped[list[int]] = mapped_column(JSON)
+    version: Mapped[int] = mapped_column()
+
+
+class QuizTemplate(Base):
+    __tablename__ = "quiz_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(default=1)
+    definition: Mapped[dict] = mapped_column(JSON)
+
+
+class QuizGame(Base):
+    __tablename__ = "quiz_games"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("quiz_templates.id"))
+    # The only active game occupies slot 1. Finished games have NULL.
+    slot: Mapped[int | None] = mapped_column(unique=True)
+    title: Mapped[str] = mapped_column(String(120))
+    testing: Mapped[bool] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    version: Mapped[int] = mapped_column(default=1)
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    state: Mapped[dict] = mapped_column(JSON)
+
+
+class QuizTeam(Base):
+    __tablename__ = "quiz_teams"
+    __table_args__ = (UniqueConstraint("game_id", "name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("quiz_games.id"))
+    name: Mapped[str] = mapped_column(String(60))
+    captain: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    members: Mapped[list[int]] = mapped_column(JSON)
+    sheets: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class QuizMedia(Base):
+    __tablename__ = "quiz_media"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    mime: Mapped[str] = mapped_column(String(40))
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)

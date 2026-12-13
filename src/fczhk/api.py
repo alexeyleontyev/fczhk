@@ -13,7 +13,16 @@ from . import services as svc
 from .config import Settings, settings
 from .db import database
 from .http_context import HttpContext
-from .routes import administration, auth_routes, betting, competitions, matches, players, ratings
+from .routes import (
+    administration,
+    auth_routes,
+    betting,
+    competitions,
+    matches,
+    players,
+    quiz,
+    ratings,
+)
 
 
 def create_app(cfg: Settings | None = None, factory=None) -> FastAPI:
@@ -48,7 +57,7 @@ def create_app(cfg: Settings | None = None, factory=None) -> FastAPI:
     ctx = HttpContext(cfg, factory)
     app.state.context = ctx
     db_dep = ctx.db_dep
-    for module in (auth_routes, players, competitions, matches, ratings, administration, betting):
+    for module in (auth_routes, players, competitions, matches, ratings, administration, betting, quiz):
         app.include_router(module.router(ctx))
 
     @app.exception_handler(svc.DomainError)
@@ -114,6 +123,7 @@ def create_app(cfg: Settings | None = None, factory=None) -> FastAPI:
     # Installed src layout and Docker's /app/frontend both resolve via cwd fallback.
     if not dist.exists():
         dist = Path("frontend/dist")
+    app.state.frontend = dist
     if dist.exists():
         # A dev rebuild briefly replaces assets; don't couple API startup/tests to it.
         app.mount("/assets", StaticFiles(directory=dist / "assets", check_dir=False), name="assets")

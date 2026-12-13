@@ -18,6 +18,7 @@ from ..models import (
     PlayerAvatar,
     ProfileClaim,
 )
+from ..quiz.access import access
 
 
 def router(ctx):
@@ -30,6 +31,7 @@ def router(ctx):
     def own_profile(db, p):
         return {
             **public_player(p, cfg, own=True),
+            **access(db, cfg, p).profile(),
             **avatars.metadata(db.get(PlayerAvatar, p.id), own=True),
         }
 

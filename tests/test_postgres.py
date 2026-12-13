@@ -1458,3 +1458,57 @@ def test_parallel_bets_cannot_spend_the_same_points(pg):
     with factory() as db:
         assert len(list(db.scalars(select(Bet)))) == 1
         assert wallet.balance(db, pid) == 4000
+
+
+def test_quiz_concurrent_writes_and_downgrade_protection(pg):
+    from fczhk.models import QuizGame, QuizTeam, QuizTemplate
+    from fczhk.quiz.access import access
+    from fczhk.quiz.game import Answer, Run, initial
+    from fczhk.quiz.questions import Definition
+
+    factory, pid = pg
+    cfg = Settings(_env_file=None, env="test", owner_id=5678)
+    definition = Definition.model_validate(
+        dict(
+            title="Тест",
+            rounds=[
+                dict(
+                    title="Раунд", mode="manual", questions=[dict(prompt="Вопрос", solution=["Да"])]
+                )
+            ],
+        )
+    ).model_dump()
+    with factory() as conn, conn.begin():
+        t = QuizTemplate(definition=definition)
+        conn.add(t)
+        conn.flush()
+        game = QuizGame(
+            template_id=t.id,
+            slot=1,
+            testing=True,
+            title="Тест",
+            snapshot=definition,
+            state={**initial(), "phase": "play"},
+        )
+        conn.add(game)
+        conn.flush()
+        gid = game.id
+        conn.add(QuizTeam(game_id=gid, name="А", captain=pid, members=[pid]))
+
+    def save(text):
+        try:
+            with factory() as conn, conn.begin():
+                run = Run(conn, access(conn, cfg, conn.get(Player, pid)), gid)
+                run.answer(Answer(round=0, question=0, value=[text], revision=0))
+            return 200
+        except DomainError as exc:
+            return exc.status
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(save, ["Да", "Нет"])) == [200, 409]
+    with factory() as conn:
+        assert conn.scalar(select(QuizTeam)).sheets["0"]["0"]["revision"] == 1
+    config = Config("alembic.ini")
+    with pytest.raises(ValueError, match="потере данных квиза"), factory.kw["bind"].begin() as conn:
+        config.attributes["connection"] = conn
+        command.downgrade(config, "b7a1fe39d062")

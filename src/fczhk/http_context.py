@@ -58,7 +58,9 @@ class HttpContext:
                 yield db
 
         async def current(authorization: str = Header(default="")) -> Player:
-            digest = self.digest(authorization)
+            return await current_by_digest(self.digest(authorization))
+
+        async def current_by_digest(digest: str) -> Player:
             player, checked_at = await run_in_threadpool(self.load_identity, digest)
             if (now() - checked_at).total_seconds() > cfg.membership_cache_seconds:
                 # No database connection is held while waiting for Telegram.
@@ -77,6 +79,7 @@ class HttpContext:
             return player
 
         self.db_dep, self.current, self.admin, self.owner = db_dep, current, admin, owner
+        self.current_by_digest = current_by_digest
 
     @staticmethod
     def digest(authorization):

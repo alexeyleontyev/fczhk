@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, model_validator
@@ -11,6 +12,7 @@ class Settings(BaseSettings):
     )
     env: Literal["production", "demo", "test"] = "production"
     database_url: str = "sqlite:///./.local/fczhk.db"
+    quiz_media_dir: Path = Path(".local/quiz-media")
     bot_token: str = ""
     bot_username: str = ""
     telegram_login_client_id: int = Field(default=0, ge=0, le=2**52 - 1)

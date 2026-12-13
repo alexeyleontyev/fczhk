@@ -66,16 +66,22 @@ def router(ctx):
 
         @app.post("/api/auth/demo/{role}")
         def demo_login(
-            role: str, request: Request, db: Session = Depends(db_dep, scope="function")
+            role: str,
+            request: Request,
+            member: int = 2,
+            db: Session = Depends(db_dep, scope="function"),
         ):
             if request.client.host not in ("127.0.0.1", "::1", "testclient") or role not in (
                 "admin",
                 "player",
             ):
                 raise svc.DomainError("Демо доступно только локально", 403)
-            p = db.scalar(
-                select(Player).where(Player.telegram_id == (1001 if role == "admin" else 1002))
-            )
+            if role == "player" and not 2 <= member <= 21:
+                raise svc.DomainError("Демо-игрок не найден", 404)
+            identity = 1001 if role == "admin" else 1000 + member
+            p = db.scalar(select(Player).where(Player.telegram_id == identity))
+            if member != 2 and (not p or p.merged_into):
+                raise svc.DomainError("Демо-игрок не найден", 404)
             if not p:
                 # A history-only demo contains source players, not seeded demo users.
                 # Bind local demo identities to two of those records on first login.
