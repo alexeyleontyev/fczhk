@@ -9,12 +9,13 @@
 | Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
 | `FCZHK_ENV` | `production` | `production`, `demo` или `test`; демо не размещать публично |
+| `FCZHK_QUIZ_MEDIA_DIR` | `.local/quiz-media` | Закрытый каталог вложений. В Compose задан путь `/app/quiz-media` в отдельном томе `quiz_media`. Для восстановления вложений потребуется копия тома вместе с резервной копией PostgreSQL. |
 | `FCZHK_DATABASE_URL` | `sqlite:///./.local/fczhk.db` | В production обязателен PostgreSQL; в Compose хост `db:5432` |
 | `FCZHK_BOT_TOKEN` | пусто | Токен бота; обязателен в production |
 | `FCZHK_BOT_USERNAME` | пусто | Username для прямых ссылок на игру в Mini App |
 | `FCZHK_COMMUNITY_CHAT_ID` | пусто | Единственное разрешённое сообщество; обязательно в production |
 | `FCZHK_PUBLICATION_CHAT_ID` | пусто | Основные посты сбора, составов и итогов; настроить до включения расписания |
-| `FCZHK_OWNER_ID` | `0` | Личный числовой Telegram ID владельца; назначает и снимает администраторов в приложении, защищён от понижения |
+| `FCZHK_OWNER_ID` | `0` | Личный числовой Telegram ID владельца. Назначает и снимает администраторов в приложении, защищён от понижения. Без явного ID квизы скрыты от всех, включая владельца по старому списку. |
 | `FCZHK_ADMIN_IDS` | пусто | Совместимость: начальные права по ID через запятую; первый становится владельцем, если `FCZHK_OWNER_ID=0`. Решения владельца в БД имеют приоритет |
 | `FCZHK_PUBLIC_URL` | `http://localhost:8000` | В production `https://fczhk.top`. Адрес совпадает с Mini App и браузерным входом |
 | `FCZHK_TELEGRAM_LOGIN_CLIENT_ID` | `0` | Client ID BotFather; 0 отключает вход в браузере |

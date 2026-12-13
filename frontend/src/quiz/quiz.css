@@ -1,0 +1,721 @@
+.quiz {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  padding-bottom: 1.25rem;
+}
+.quiz * {
+  min-width: 0;
+}
+.quiz h2 {
+  font-size: clamp(1.35rem, 3vw, 1.9rem);
+  line-height: 1.15;
+  margin: 0.8rem 0;
+}
+.quiz small {
+  display: block;
+  color: var(--muted);
+  font:
+    500 0.84rem/1.45 system-ui,
+    sans-serif;
+}
+.quiz p {
+  margin: 0.75rem 0;
+  white-space: pre-line;
+}
+.quiz details {
+  margin: 1rem 0;
+  border-top: 1px solid var(--line);
+  padding: 0.8rem 0;
+}
+.quiz summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.quiz :is(input, textarea, select) {
+  max-width: 100%;
+  margin-top: 4px;
+  font-size: 16px;
+}
+.quiz label {
+  font-size: 0.875rem;
+  display: block;
+  font-weight: 600;
+  margin: 0.55rem 0;
+}
+.quiz .button {
+  margin: 0;
+  min-height: 42px;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+.quiz .button.compact {
+  min-height: 36px;
+  font-size: 0.78rem;
+}
+.quiz .button:disabled,
+.quiz button:disabled {
+  cursor: default;
+}
+.quiz .q-check,
+.q-person label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+.quiz input[type='checkbox'] {
+  flex-shrink: 0;
+  height: 20px;
+  width: 20px;
+  margin: 0;
+}
+.q-row,
+.q-actions,
+.q-save,
+.q-member,
+.q-invite {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.q-member {
+  gap: 0.25rem;
+  padding-top: 0.32rem;
+}
+.q-row {
+  padding: 0.7rem 0;
+}
+.q-row + .q-row {
+  border-top: 1px solid var(--line);
+}
+.q-row h2 {
+  margin: 0;
+}
+.q-actions {
+  justify-content: flex-start;
+  gap: 0.4rem;
+  align-items: flex-end;
+}
+.q-actions label {
+  margin: 0;
+}
+.q-actions select {
+  width: auto;
+}
+.q-actions input[type='number'] {
+  width: 5.25rem;
+  height: 40px;
+}
+.q-meta {
+  font:
+    700 0.72rem/1.4 ui-monospace,
+    Menlo,
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.085em;
+}
+.q-pick {
+  padding: 0.55rem 0.8rem;
+  min-height: 42px;
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font: 600 0.88rem/1.3 system-ui;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.q-pick[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+.q-pick b {
+  font-weight: 750;
+}
+.q-tabs .q-pick {
+  padding: 0.45rem 0.55rem;
+  border-color: transparent;
+}
+.q-tabs .q-actions {
+  gap: 0.15rem;
+}
+.q-tabs .q-pick[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--sun);
+}
+.q-person,
+.q-standing {
+  display: grid;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 46px;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.q-person {
+  grid-template-columns: 1fr 4rem 6rem;
+  font-size: 0.85rem;
+}
+.q-person label {
+  justify-content: center;
+  min-height: 40px;
+  margin: 0;
+}
+.q-person strong:not(:first-child) {
+  text-align: center;
+}
+.q-block,
+.q-library,
+.q-task {
+  border-top: 1px solid var(--ink);
+  padding: 0.8rem 0;
+}
+.q-library {
+  margin-top: 1.2rem;
+  border-top: 4px double var(--ink);
+}
+.q-banner {
+  background: var(--sun);
+  border-block: 2px solid var(--ink);
+  padding: clamp(1rem, 3vw, 2rem);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+.q-banner > div:first-child {
+  flex: 1 1 14rem;
+}
+.quiz .q-banner h1 {
+  font:
+    500 clamp(2rem, 4vw, 3rem)/1.07 Georgia,
+    serif;
+  letter-spacing: -0.05em;
+  margin: 0.4rem 0;
+}
+.q-banner p {
+  margin-bottom: 0;
+}
+.q-clock {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+}
+.q-clock:empty {
+  display: none;
+}
+.q-clock small {
+  color: inherit;
+}
+.q-clock b {
+  display: block;
+  font:
+    bold clamp(1.7rem, 5vw, 3.8rem)/1.1 ui-monospace,
+    monospace;
+  letter-spacing: -0.07em;
+}
+.q-controls {
+  padding: 0 0 0.85rem;
+}
+.q-controls > .q-actions + .q-actions {
+  margin-top: 0.65rem;
+}
+.q-sheet {
+  margin: 0.75rem 0;
+}
+.q-sheet .q-pick {
+  padding: 0.4rem;
+  min-width: 40px;
+  justify-content: center;
+}
+.q-save {
+  min-height: 2.5rem;
+  color: #285831;
+  font-size: 0.84rem;
+}
+.q-error {
+  color: #963421;
+}
+.quiz h2.q-prompt {
+  font-size: clamp(1.55rem, 4vw, 2.2rem);
+  font-weight: 500;
+  line-height: 1.15;
+  white-space: pre-line;
+}
+.quiz :is(img, video, audio) {
+  display: block;
+  max-height: 48dvh;
+  max-width: 100%;
+  margin: 0.85rem auto;
+  object-fit: contain;
+}
+.q-video {
+  margin: 0.9rem 0;
+  background: #171813;
+  position: relative;
+  overflow: hidden;
+}
+.quiz .q-video video {
+  width: 100%;
+  margin: 0;
+}
+.q-video-control {
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  padding: 0.7rem;
+}
+.q-video-control .q-actions {
+  align-items: center;
+  margin-bottom: 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.quiz .q-video .q-video-unlock {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: 90%;
+}
+.q-video-error {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  padding: 0.8rem;
+  font: 500 1rem/1.45 system-ui;
+}
+.q-task .q-options,
+.q-roster,
+.q-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 0.6rem;
+}
+.q-roster article {
+  border-top: 2px solid var(--ink);
+  padding: 0.45rem 0;
+}
+.q-roster article strong {
+  font:
+    600 1.25rem/1.15 Georgia,
+    serif;
+}
+.q-pairs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+.q-pairs > div:only-child {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+.q-pairs .q-pick {
+  display: block;
+  text-align: left;
+  width: 100%;
+  margin: 0.33rem 0;
+  min-height: 48px;
+}
+.q-pairs .q-pick:disabled,
+.q-task button:disabled {
+  opacity: 1;
+}
+.q-pairs .q-pick[aria-pressed='true'] small {
+  color: inherit;
+}
+.q-words,
+.q-solution {
+  font:
+    500 1.26rem/1.65 Georgia,
+    serif;
+  background: #eeebdd;
+  padding: 1rem;
+  margin: 0.75rem 0;
+}
+.q-words button {
+  min-height: 42px;
+  font: inherit;
+  color: inherit;
+  padding: 0 2px;
+  background: transparent;
+  border: 0;
+}
+.q-words b {
+  display: inline-block;
+  width: 0.62em;
+  color: var(--muted);
+}
+.q-words [aria-pressed='true'] b {
+  color: #164d2c;
+  background: var(--sun);
+}
+.q-solution {
+  border-left: 4px solid #337245;
+}
+.q-solution strong {
+  display: block;
+  font: 700 1rem/1.5 system-ui;
+}
+.q-solution b {
+  font-size: 1.65em;
+  line-height: 1;
+}
+.q-solution .right {
+  color: #1b7528;
+}
+.q-solution .wrong {
+  color: #b22620;
+}
+.q-solution .missed {
+  color: #a65500;
+}
+.q-standing {
+  grid-template-columns: 2rem minmax(0, 1fr) 4.2rem 4.2rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0.7rem;
+}
+.q-standing :nth-child(n + 3) {
+  text-align: right;
+}
+.q-standing.winner {
+  background: var(--sun);
+}
+.q-editor fieldset {
+  margin: 0.65rem 0;
+  padding: 0;
+  border: none;
+}
+.q-editor .q-actions {
+  margin: 0.9rem 0;
+}
+.q-editor .q-preview {
+  display: block;
+  padding: 0.75rem;
+  background: #eeebdd;
+  font:
+    1.12rem/1.4 Georgia,
+    serif;
+}
+@media (max-width: 700px) {
+  .quiz .q-tabs {
+    gap: 0.4rem;
+  }
+  .q-tabs .q-pick {
+    font-size: 0.78rem;
+    padding: 0.38rem;
+  }
+  .q-banner {
+    margin-inline: -16px;
+  }
+  .q-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .q-standing {
+    grid-template-columns: 1.45rem 1fr 3.2rem 3.2rem;
+    font-size: 0.87rem;
+  }
+  .q-actions .button {
+    padding-inline: 0.65rem;
+  }
+  .q-words {
+    padding: 0.45rem;
+  }
+}
+
+@media (max-width: 700px) {
+  .app-shell[data-view^='quiz'] .navigation {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .app-shell[data-view^='quiz'] .navigation button {
+    flex-direction: column;
+    gap: 2px;
+    min-height: 44px;
+    font-size: 0.69rem;
+  }
+}
+
+.q-sheet-progress {
+  display: none;
+}
+
+@media (min-width: 64rem) {
+  .app-shell:has(.q-sheet-progress) {
+    max-width: none;
+    width: min(100% - 2rem, 82rem);
+  }
+  .q-host-layout:has(.q-sheet-progress) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(19rem, 27vw, 23rem);
+    gap: clamp(1.25rem, 2vw, 2rem);
+  }
+  .q-host-layout:has(.q-sheet-progress) .q-submitted-count {
+    display: none;
+  }
+  .q-sheet-progress {
+    position: sticky;
+    top: 1rem;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    max-height: max(17rem, 100dvh - 12rem);
+    border-top: 2px solid var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .q-sheet-progress h2 {
+    margin: 1rem 0;
+    font-size: 1.65rem;
+  }
+  .q-sheet-progress dl {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin: 0;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--ink);
+  }
+  .q-sheet-progress dl div + div {
+    border-left: 1px solid var(--line);
+    padding-left: 1.25rem;
+  }
+  .q-sheet-progress dt {
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 550;
+  }
+  .q-sheet-progress dd {
+    font-size: 1.5rem;
+    font-weight: 720;
+    margin: 0;
+  }
+  .q-sheet-progress ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+  }
+  .q-sheet-progress li {
+    padding: 1rem 0;
+    border-bottom: 1px solid var(--line);
+    --fill: var(--sun);
+  }
+  .q-sheet-progress li > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.85rem;
+  }
+  .q-sheet-progress li > div + div {
+    margin-top: 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .q-sheet-progress strong {
+    font-size: 1.05rem;
+  }
+  .q-sheet-progress :is(small, span) {
+    flex-shrink: 0;
+  }
+  .q-sheet-progress .submitted {
+    --fill: #307046;
+  }
+  .q-sheet-progress .submitted small {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-weight: 700;
+    color: var(--fill);
+  }
+  .q-sheet-progress progress {
+    flex: 1;
+    height: 0.55rem;
+    appearance: none;
+    border: 0;
+    border-radius: 2px;
+    overflow: hidden;
+    background: #e3e1d5;
+  }
+  .q-sheet-progress progress::-webkit-progress-bar {
+    background: transparent;
+  }
+  .q-sheet-progress progress::-webkit-progress-value {
+    background: var(--fill);
+  }
+  .q-sheet-progress progress::-moz-progress-bar {
+    background: var(--fill);
+  }
+}
+
+.app-shell:has(.q-editor) {
+  width: min(100%, 78rem);
+  max-width: none;
+}
+.app-shell:has(.q-editor) :is(.mast, footer.club-utilities, .navigation, .q-tabs),
+.quiz:has(.q-editor) > :not(.q-library) {
+  display: none;
+}
+.quiz:has(.q-editor) .q-library {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.q-editor-top {
+  display: flex;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 0;
+  border-bottom: 3px double var(--ink);
+  background: var(--paper);
+  z-index: 3;
+}
+.q-editor-top .q-actions {
+  margin: 0;
+}
+.q-editor-top h2 {
+  margin: 0.25rem 0 0;
+}
+.q-editor .q-work {
+  display: grid;
+  grid-template-columns: minmax(265px, 28%) minmax(0, 1fr);
+  gap: clamp(16px, 3vw, 40px);
+  margin-block: 1rem;
+}
+.q-outline {
+  padding-right: 1rem;
+  border-right: 1px solid var(--line);
+  align-self: start;
+  display: grid;
+  gap: 0.5rem;
+}
+.quiz .q-outline label {
+  margin: 0;
+}
+.q-outline .q-meta {
+  margin-top: 1rem;
+}
+.q-chapter,
+.q-outline-questions button {
+  font: inherit;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  text-align: left;
+  background: none;
+  border: 0;
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+.q-chapter {
+  justify-content: space-between;
+  font-weight: 650;
+  border-top: 1px solid var(--line);
+}
+.q-chapter[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.q-chapter small {
+  color: inherit;
+}
+.q-outline-questions span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-outline-questions button {
+  font-size: 0.875rem;
+  min-height: 40px;
+}
+.q-outline-questions b {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font:
+    600 0.75rem ui-monospace,
+    Menlo,
+    monospace;
+}
+.q-outline-questions button:hover {
+  background: #e8e4d7;
+}
+.q-outline-questions [aria-pressed='true'] {
+  background: var(--sun);
+}
+.quiz .q-round-settings {
+  border: 1px solid var(--line);
+  margin: 0 0 0.4rem;
+  padding: 0.7rem 1rem;
+  border-radius: 0.45rem;
+}
+.q-round-settings summary small {
+  display: inline-block;
+  margin-left: 0.75rem;
+}
+.quiz .q-edit-body .q-grid {
+  gap: 1rem;
+}
+.q-edit-body > fieldset {
+  display: grid;
+  gap: 0.3rem;
+}
+.q-edit-body textarea {
+  min-height: 4rem;
+  line-height: 1.45;
+}
+.q-library:has(.q-editor) > .alert {
+  position: sticky;
+  bottom: 1rem;
+  z-index: 4;
+}
+@media (min-width: 850px) {
+  .q-editor-top {
+    position: sticky;
+    top: 0;
+  }
+  .q-outline {
+    position: sticky;
+    top: 7.5rem;
+    max-height: calc(100dvh - 9rem);
+    overflow: auto;
+  }
+}
+@media (max-width: 849px) {
+  .q-editor .q-work {
+    display: block;
+  }
+  .q-outline {
+    padding: 0 0 1rem;
+    border: 0;
+  }
+  .q-outline-questions {
+    display: flex;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+    margin-top: 0.25rem;
+  }
+  .q-outline-questions button {
+    width: auto;
+    border: 1px solid var(--line);
+    border-radius: 0.25rem;
+  }
+  .q-outline-questions span {
+    display: none;
+  }
+  .quiz .q-editor-top .q-actions {
+    margin: 0;
+  }
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { SESSION_EXPIRED } from './api'
-import { requestedGame } from './game-link'
+import { linkedScreens, requestedGame, sectionScreen } from './game-link'
 
 type Screen = {
   tab: string
@@ -15,10 +15,14 @@ export function useNavigation(
   selectedId: number | null,
   selectMatch: (id: number | null) => void,
   authenticated: boolean,
+  section?: string,
 ) {
+  const [link] = useState(requestedGame)
+  const pending = useRef(link.pending)
+  const previousSection = useRef(section)
   const [screen, setScreen] = useState<Screen>(() => ({
     ...root,
-    tab: requestedGame().screen,
+    tab: link.screen,
   }))
   const current = useRef<Frame>({ ...screen, matchId: selectedId, scroll: 0, modalScroll: 0 })
   const history = useRef<Frame[]>([])
@@ -56,14 +60,14 @@ export function useNavigation(
   const back = useCallback(() => {
     const previous =
       history.current.pop() ??
-      (['auction', 'lineup', 'field', 'prediction'].includes(current.current.tab)
+      (linkedScreens.includes(current.current.tab) || sectionScreen(current.current.tab, section)
         ? { ...current.current, ...root, scroll: 0, modalScroll: 0 }
         : undefined)
     if (!previous) return
     current.current = previous
     select.current(previous.matchId)
     setScreen({ ...previous })
-  }, [])
+  }, [section])
 
   const reset = useCallback(() => {
     history.current = []
@@ -78,9 +82,24 @@ export function useNavigation(
     return () => window.removeEventListener(SESSION_EXPIRED, reset)
   }, [reset])
 
+  // Only an authenticated profile can enable an extra deep link. Forget it on revocation.
+  useLayoutEffect(() => {
+    const old = previousSection.current
+    previousSection.current = section
+    if (old && old !== section) {
+      history.current = history.current.filter((frame) => !sectionScreen(frame.tab, old))
+      if (sectionScreen(current.current.tab, old)) reset()
+    }
+    if (!authenticated || !pending.current) return
+    const tab = pending.current
+    pending.current = ''
+    if (sectionScreen(tab, section)) commit({ ...current.current, tab })
+  }, [authenticated, section, reset])
+
+  const linked = linkedScreens.includes(screen.tab) || sectionScreen(screen.tab, section)
   useLayoutEffect(() => {
     const url = new URL(location.href)
-    if (['auction', 'lineup', 'field', 'prediction'].includes(screen.tab)) {
+    if (linked) {
       url.searchParams.set('screen', screen.tab)
     } else {
       url.searchParams.delete('screen')
@@ -91,15 +110,12 @@ export function useNavigation(
     window.scrollTo(0, current.current.scroll)
     const modal = document.querySelector('.modal')
     if (modal) modal.scrollTop = current.current.modalScroll
-  }, [screen, authenticated])
+  }, [screen, authenticated, linked])
 
   const tg = window.Telegram?.WebApp
   const nativeBack =
     tg?.initData && (!tg.isVersionAtLeast || tg.isVersionAtLeast('6.1')) ? tg.BackButton : undefined
-  const canBack =
-    authenticated &&
-    (history.current.length > 0 ||
-      ['auction', 'lineup', 'field', 'prediction'].includes(screen.tab))
+  const canBack = authenticated && (history.current.length > 0 || linked)
   useEffect(() => {
     if (!nativeBack) return
     nativeBack.onClick(back)

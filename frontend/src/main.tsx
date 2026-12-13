@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useLayoutEffect, useState } from 'react'
+import { lazy, Suspense, StrictMode, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
@@ -7,19 +7,21 @@ import {
   CircleUserRound,
   Clock3,
   Coins,
+  Puzzle,
   Settings2,
   Users,
   Trophy,
   X,
 } from 'lucide-react'
-import { api, setToken, uploadImage } from './api'
+import { api, loadSection, setToken, uploadImage } from './api'
+import { sectionScreen } from './game-link'
 import { RatingFlow } from './ratings'
 import { RatingDraftBar } from './rating-draft-controls'
 import { PlayerStats } from './results'
 import { PredictionStandings } from './predictions'
 import { BettingScreen } from './betting'
 import { BrowserLogin } from './browser-login'
-import { Button, Modal } from './ui'
+import { Button, Modal, moduleUnavailable } from './ui'
 import { initial } from './format'
 import { gameSummary, teamSummary } from './confirmation-summary'
 import { GameForm, IncludeForm, TemplateForm } from './forms'
@@ -64,6 +66,11 @@ function App() {
     refresh,
     logout,
   } = useClubData()
+  const section = me?.section
+  const Section = useMemo(
+    () => section && lazy(() => loadSection(section.id).catch(moduleUnavailable)),
+    [me?.id, section?.id],
+  )
   const {
     tab,
     setTab,
@@ -81,7 +88,7 @@ function App() {
     canBack,
     nativeBack,
     visited,
-  } = useNavigation(selectedId, setSelectedId, Boolean(me))
+  } = useNavigation(selectedId, setSelectedId, Boolean(me), section?.id)
   const [selectedSeason, setSeason] = useState<string | null>(null)
   const season = selectedSeason ?? defaultSeason(seasons)
   const seasonFilter = { season, seasons, onSeason: setSeason }
@@ -140,19 +147,25 @@ function App() {
       })
     } else setTab(view)
   }, [demo, me?.id])
+  const inSection = sectionScreen(tab, section?.id)
+  const board = inSection && tab === section?.id + '-board'
   const isAdmin = Boolean(me?.is_admin)
   const archived = isArchivedMatch(m)
   const gameHome = selectedId === null && (!m || archived)
-  const activeNavigation =
-    archived && !gameHome && ['game', 'lineup', 'field', 'prediction'].includes(tab)
+  const activeNavigation = inSection
+    ? section?.id
+    : archived && !gameHome && ['game', 'lineup', 'field', 'prediction'].includes(tab)
       ? 'archive'
       : ['auction', 'lineup', 'field', 'prediction'].includes(tab)
         ? 'game'
         : tab
 
+  const demoPlayer = Number(new URLSearchParams(location.search).get('demoPlayer'))
+  const extraPlayer = demo && Number.isInteger(demoPlayer) && demoPlayer >= 3 && demoPlayer <= 21
   async function loginDemo(role: string) {
     await run(async () => {
-      const data = await api<{ token: string }>(`/auth/demo/${role}`, 'POST')
+      const member = role === 'player' && extraPlayer ? `?member=${demoPlayer}` : ''
+      const data = await api<{ token: string }>(`/auth/demo/${role}${member}`, 'POST')
       setToken(data.token)
       await refresh(true)
     })
@@ -216,7 +229,7 @@ function App() {
               Войти администратором <ArrowUpRight size={18} />
             </Button>
             <Button className="secondary" onClick={() => void loginDemo('player')} disabled={busy}>
-              Войти игроком
+              Войти игроком{extraPlayer ? ` №${demoPlayer}` : ''}
             </Button>
             <small>Демонстрационные имена и игра. Сообщения в Telegram не отправляются.</small>
           </div>
@@ -251,7 +264,7 @@ function App() {
 
   const content = (
     <div className="app-shell" data-view={tab}>
-      <header className="topbar mast">
+      <header className="topbar mast" hidden={board}>
         <a className="brand" href="/" aria-label="ФКЖК главная">
           <span className="word">{tab === 'game' && !archived ? 'ФКЖК' : 'Жёлтый Колобок'}</span>
         </a>
@@ -265,7 +278,7 @@ function App() {
         </div>
       </header>
       <main>
-        {!modal && <RatingDraftBar actor={me.id} refresh={() => refresh(true)} />}
+        {!modal && !inSection && <RatingDraftBar actor={me.id} refresh={() => refresh(true)} />}
         {notice && !modal && (
           <div
             role={notice.error ? 'alert' : 'status'}
@@ -376,6 +389,12 @@ function App() {
             onTeams={() => openLineup(m.id)}
           />
         )}
+        {inSection && Section && (
+          <Suspense fallback={<p role="status">Загрузка…</p>}>
+            <Section key={me.id} me={me} players={players} screen={tab} navigate={setTab}
+              refresh={() => refresh(true)} />
+          </Suspense>
+        )}
         {tab === 'predictions' && (
           <PredictionStandings me={me.id} onPlayer={openStats} {...seasonFilter} />
         )}
@@ -443,11 +462,12 @@ function App() {
             <SectionTabs
               label="Разделы управления"
               value={managementTab}
-              onChange={setManagementTab}
+              onChange={(value) => value === section?.id ? setTab(value + '-access') : setManagementTab(value)}
               options={[
                 { value: 'schedule', label: 'Расписание' },
                 { value: 'claims', label: 'Профили' },
                 ...(me.is_owner ? [{ value: 'roles', label: 'Администраторы' }] : []),
+                ...(me.is_owner && section ? [{ value: section.id, label: section.label }] : []),
                 { value: 'operations', label: 'Диагностика' },
               ]}
             >
@@ -487,7 +507,7 @@ function App() {
           </>
         )}
       </main>
-      <footer className="club-utilities" hidden={tab === 'profile' && !demo}>
+      <footer className="club-utilities" hidden={board || (tab === 'profile' && !demo)}>
         {tab !== 'profile' && <div className="user-chip">
           <span className="avatar small">{initial(me.alias)}</span>
           <div>
@@ -529,7 +549,7 @@ function App() {
         </div>
       )}
       </footer>
-      <nav className="navigation" aria-label="Главная навигация" hidden={tab === 'auction'}>
+      <nav className="navigation" aria-label="Главная навигация" hidden={tab === 'auction' || board}>
         {[
           ['game', CalendarDays, 'Игра'],
           ['archive', Clock3, 'Архив'],
@@ -537,6 +557,7 @@ function App() {
           ['profile', CircleUserRound, 'Профиль'],
           ['predictions', Trophy, 'Прогнозы'],
           ['betting', Coins, 'Ставки'],
+          ...(section ? [[section.id, Puzzle, section.label]] : []),
         ].map(([id, Icon, label]) => {
           const I = Icon as typeof Users
           return (

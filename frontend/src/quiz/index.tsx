@@ -1,0 +1,579 @@
+import { useEffect, useRef, useState } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
+import { Maximize2, Monitor, Timer, Users } from 'lucide-react'
+import { fetchJson as api, ApiError } from '../api'
+import { Button } from '../ui'
+import type { Player } from '../types'
+import { Library } from './editor'
+import { Controls, PermissionsPanel, Review, SheetProgress, TeamList } from './host'
+import { Sheet, Solution, Task } from './sheet'
+import { modes, signed, type Execute, type Game, type Screen } from './types'
+import { BoardHeader, BoardQuestion } from './board'
+import { VideoPlayer } from './video'
+import styles from './quiz.css?inline'
+import boardStyles from './board.css?inline'
+
+type Summary = { id: number; title: string; created_at: string; testing: boolean; active: boolean }
+type Props = {
+  me: Player
+  players: Player[]
+  screen: string
+  navigate: (s: string) => void
+  refresh: () => Promise<void>
+}
+
+const phases = {
+  lobby: 'Сбор команд',
+  intro: 'Правила',
+  play: 'Идёт раунд',
+  extra: 'Проверка бланков командами',
+  review: 'Проверка ведущим',
+  reveal: 'Разбор',
+  table: 'Итоги раунда',
+  finished: 'Итоги игры',
+}
+function Clock({ g, board = false }: { g: Game; board?: boolean }) {
+  const [stamp, set] = useState(Date.now())
+  const offset = useRef(0)
+  useEffect(() => {
+    offset.current = g.server_time - Date.now() / 1000
+    set(Date.now())
+  }, [g.server_time])
+  useEffect(() => {
+    const timer = setInterval(() => set(Date.now()), 250)
+    return () => clearInterval(timer)
+  }, [])
+  const now = g.paused_at ?? stamp / 1000 + offset.current
+  const urgent = (ts: number) => board && g.paused_at === null && ts - now <= 5 && ts > now
+  const time = (ts: number) => {
+    const remaining = Math.max(0, Math.ceil(ts - now))
+    return (
+      String(Math.floor(remaining / 60)).padStart(2, '0') +
+      ':' +
+      String(remaining % 60).padStart(2, '0')
+    )
+  }
+  return (
+    <div className="q-clock">
+      {g.paused_at !== null && <strong>Пауза</strong>}
+      {g.deadline !== null && (
+        <div data-urgent={urgent(g.deadline)}>
+          {board && g.phase === 'play' && g.limit === null && <Timer aria-label="На вопрос" />}
+          <small>
+            {g.phase === 'extra'
+              ? 'До сдачи'
+              : g.phase === 'table'
+                ? 'Перерыв'
+                : g.phase === 'play'
+                  ? 'Вопрос'
+                  : phases[g.phase]}
+          </small>
+          <b>{time(g.deadline)}</b>
+        </div>
+      )}
+      {g.phase === 'play' &&
+        g.deadline !== null &&
+        now >= g.deadline &&
+        !g.auto &&
+        g.index + 1 < g.count && <small>Ждём ведущего</small>}
+      {g.limit !== null && (
+        <div data-urgent={urgent(g.limit)}>
+          <small>Раунд</small>
+          <b>{time(g.limit)}</b>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Table({ g }: { g: Game }) {
+  return (
+    <section>
+      <h2>{g.phase === 'finished' ? 'Итоги игры' : 'После раунда «' + g.round_title + '»'}</h2>
+      <div className="q-standing">
+        <span>№</span>
+        <span>{g.individual ? 'Игрок' : 'Команда'}</span>
+        <span>Раунд</span>
+        <span>Всего</span>
+      </div>
+      {g.teams.map((t) => (
+        <div key={t.id} className={'q-standing ' + (t.place === 1 ? 'winner' : '')}>
+          <strong>{t.place}</strong>
+          <strong>{t.name}</strong>
+          <span>{signed(t.round_score || 0)}</span>
+          <strong>{t.score}</strong>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function Presentation({ g, execute, busy }: { g: Game; execute?: Execute; busy: boolean }) {
+  if (g.phase === 'review') return execute ? null : <h2>Бланки сданы. Ведущий проверяет ответы.</h2>
+  if (!execute) return <BoardQuestion g={g} />
+  const reveal = g.phase === 'reveal'
+  const i = reveal ? g.index : g.presented
+  const q = g.questions[i]
+  return (
+    <section className="q-task">
+      {!reveal && g.questions.length > 1 && (
+        <div className="q-actions">
+          <small>На общем экране</small>
+          {g.questions.map((_, n) => (
+            <button
+              key={n}
+              className="q-pick"
+              aria-pressed={i === n}
+              disabled={busy}
+              onClick={() =>
+                void execute('control', { version: g.version, action: 'present', question: n })
+              }
+            >
+              {n + 1}
+            </button>
+          ))}
+        </div>
+      )}
+      <Task q={q} game={g.id} />
+      {q.media
+        .filter((m) => m.mime.startsWith('video/'))
+        .map((m) => (
+          <VideoPlayer key={m.id} media={m} game={g} execute={execute} busy={busy} />
+        ))}
+      {reveal ? (
+        <Solution q={q} />
+      ) : (
+        <>
+          {q.words && <p>{q.words.join(' ')}</p>}
+          <div className="q-pairs">
+            {[q.items, q.options].map(
+              (list, i) =>
+                list.length > 0 && (
+                  <div key={i}>
+                    {list.map((x, n) => (
+                      <div className="q-pick" key={x}>
+                        {q.kind === 'single' || q.kind === 'multiple'
+                          ? String.fromCharCode(1040 + n)
+                          : n + 1}
+                        . {x}
+                      </div>
+                    ))}
+                  </div>
+                ),
+            )}
+          </div>
+          <p className="q-submitted-count">
+            Сдали бланк {g.submitted.length} из {g.teams.length}
+          </p>
+        </>
+      )}
+    </section>
+  )
+}
+
+function Live({
+  id,
+  display,
+  me,
+  people,
+  reload,
+  denied,
+}: {
+  id: number
+  display: Screen
+  me: Player
+  people: Player[]
+  reload: () => void
+  denied: () => void
+}) {
+  const [game, set] = useState<Game>()
+  const [error, fail] = useState(''),
+    [connection, warn] = useState(''),
+    [busy, wait] = useState(false)
+  const [serial, refetch] = useState(0)
+  const host = display === 'host',
+    board = display === 'board'
+  const path = '/quiz/games/' + id
+  const finished = game?.phase === 'finished'
+  useEffect(() => {
+    if (finished) return
+    let active = true,
+      loading = false
+    async function read() {
+      if (loading || !active) return
+      loading = true
+      try {
+        const next = await api<Game>(path + '?display=' + display)
+        if (active) {
+          set((old) => (!old || next.server_time >= old.server_time ? next : old))
+          warn('')
+        }
+      } catch (e) {
+        if (!active) return
+        if (e instanceof ApiError && [403, 404].includes(e.status)) {
+          set(undefined)
+          denied()
+          reload()
+        } else warn((e as Error).message)
+      } finally {
+        loading = false
+      }
+    }
+    void read()
+    const timer = setInterval(() => void read(), 1200)
+    window.addEventListener('online', read)
+    return () => {
+      active = false
+      clearInterval(timer)
+      window.removeEventListener('online', read)
+    }
+  }, [path, display, serial, finished])
+  const execute: Execute = async (action, body, method = 'POST') => {
+    if (busy) return
+    wait(true)
+    fail('')
+    try {
+      await api(path + '/' + action, method, body)
+      const next = await api<Game>(path + '?display=' + display)
+      set((old) => (!old || next.server_time >= old.server_time ? next : old))
+      if (next.phase === 'finished') reload()
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      wait(false)
+      refetch((n) => n + 1)
+    }
+  }
+  if (!game) return <p role="status">{connection || 'Загружаем игру…'}</p>
+  const g = game
+  const team = g.teams.find((t) => t.members.some((p) => p.id === me.id))
+  const invite = g.invite || location.origin + '/?screen=quiz'
+  const lobby = g.phase === 'lobby',
+    table = ['table', 'finished'].includes(g.phase)
+  const content = (
+    <>
+      {board ? (
+        <BoardHeader g={g} phase={phases[g.phase]}>
+          <Clock g={g} board />
+        </BoardHeader>
+      ) : (
+        <div className="q-banner">
+          <div>
+            <div className="q-meta">
+              {g.testing ? 'Тест · ' : ''}
+              {phases[g.phase]}
+            </div>
+            <h1>{lobby || table ? g.title : g.round_title}</h1>
+            <div>
+              {lobby ? (
+                'Раундов ' + g.rounds + ' · ' + (g.individual ? 'Индивидуально' : 'Командная игра')
+              ) : (
+                <>
+                  Раунд {g.round + 1} из {g.rounds}
+                  {g.phase === 'reveal' || (g.phase === 'play' && g.mode !== 'round')
+                    ? ' · Вопрос ' + (g.index + 1) + ' из ' + g.count
+                    : ''}
+                </>
+              )}
+              {team && !lobby && !host && <> · Баллы {team.score}</>}
+            </div>
+          </div>
+          <Clock g={g} />
+        </div>
+      )}
+      {(error || connection) && (
+        <p role="alert" className="alert error">
+          {error || connection}
+        </p>
+      )}
+      {host && g.phase !== 'finished' && <Controls g={g} busy={busy} execute={execute} />}
+      {lobby && board && (
+        <div className="q-invite">
+          <QRCodeSVG value={invite} size={180} marginSize={3} />
+          <div>
+            <h2>{g.individual ? 'Подключайтесь к игре' : 'Соберите команду'}</h2>
+            <p>Откройте квиз в приложении ФКЖК</p>
+            <small>{invite}</small>
+          </div>
+        </div>
+      )}
+      {lobby && (
+        <TeamList
+          g={g}
+          me={me.id}
+          people={people.filter((p) => !g.eligible || g.eligible.includes(p.id))}
+          host={host}
+          board={board}
+          execute={execute}
+          busy={busy}
+        />
+      )}
+      {g.phase === 'intro' && (
+        <section className="q-task">
+          <h2>Правила раунда</h2>
+          <p>{g.rules || 'Обсудите вопросы и заполните бланк до закрытия раунда.'}</p>
+          <p>
+            Вопросов {g.count} · {modes[g.mode]}
+            {['question', 'combined'].includes(g.mode) && <> · На вопрос {g.seconds} с</>}
+            {['round', 'combined'].includes(g.mode) && <> · На раунд {g.total} с</>} · На проверку{' '}
+            {g.extra} с
+          </p>
+        </section>
+      )}
+      {table && <Table g={g} />}
+      {!lobby &&
+        !table &&
+        g.phase !== 'intro' &&
+        (host || board ? (
+          <Presentation key={g.round} g={g} execute={host ? execute : undefined} busy={busy} />
+        ) : (
+          <Sheet
+            key={[g.round, team?.id, team?.captain].join('-')}
+            game={g}
+            execute={execute}
+            busy={busy}
+            team={team}
+            me={me.id}
+          />
+        ))}
+      {host && ['review', 'reveal'].includes(g.phase) && (
+        <Review g={g} execute={execute} busy={busy} />
+      )}
+      {host && !lobby && g.phase !== 'finished' && (
+        <details>
+          <summary>Команды и капитаны</summary>
+          <TeamList
+            g={g}
+            me={me.id}
+            people={people}
+            host
+            board={false}
+            execute={execute}
+            busy={busy}
+          />
+        </details>
+      )}
+      {host && g.phase !== 'finished' && (
+        <Button
+          disabled={busy}
+          className="ghost compact"
+          onClick={async () => {
+            if (!confirm('Прекратить игру без публикации результатов?')) return
+            try {
+              await api(path + '/control', 'POST', { action: 'cancel', version: g.version })
+              reload()
+            } catch (e) {
+              fail((e as Error).message)
+            }
+          }}
+        >
+          Отменить игру
+        </Button>
+      )}
+    </>
+  )
+  if (!host) return content
+  return (
+    <div className="q-host-layout">
+      <div>{content}</div>
+      {(g.phase === 'play' || g.phase === 'extra') && <SheetProgress g={g} />}
+    </div>
+  )
+}
+
+export default function Quiz({ me, players, screen, navigate, refresh }: Props) {
+  const [games, set] = useState<Summary[]>([]),
+    [loaded, ready] = useState(false)
+  const [error, fail] = useState(''),
+    [serial, reset] = useState(0)
+  const [history, pick] = useState<number>()
+  const role = me.quiz!
+  const access = screen === 'quiz-access' && me.is_owner
+  const display: Screen =
+    screen === 'quiz-board' ? 'board' : screen === 'quiz-host' && role.host ? 'host' : 'player'
+  const host = display === 'host',
+    board = display === 'board'
+  const people = players.filter((p) => !p.guest)
+  const active = games.find((g) => g.active)
+  const id = active?.id ?? history ?? games[0]?.id
+  function reload() {
+    reset((n) => n + 1)
+    pick(undefined)
+  }
+  function denied() {
+    void refresh().catch(() => fail('Проверьте доступ и соединение.'))
+  }
+  useEffect(() => {
+    if (access) return
+    let current = true,
+      loading = false
+    async function read() {
+      if (loading) return
+      loading = true
+      try {
+        const games = await api<Summary[]>('/quiz/games')
+        if (current) {
+          set(games)
+          fail('')
+          ready(true)
+        }
+      } catch (e) {
+        if (!current) return
+        if (e instanceof ApiError && e.status === 404) {
+          set([])
+          denied()
+        } else fail((e as Error).message)
+      } finally {
+        loading = false
+      }
+    }
+    void read()
+    const timer = setInterval(() => void read(), active ? 10000 : 3000)
+    return () => {
+      current = false
+      clearInterval(timer)
+    }
+  }, [access, serial, active?.id, role.mode])
+  return (
+    <div className={'quiz ' + (board ? 'q-board' : '')}>
+      <style>{styles + boardStyles}</style>
+      {board ? (
+        <div className="q-actions q-board-tools">
+          {document.fullscreenEnabled && (
+            <Button
+              className="ghost compact"
+              onClick={() =>
+                void (document.fullscreenElement
+                  ? document.exitFullscreen()
+                  : document.documentElement.requestFullscreen())
+              }
+            >
+              <Maximize2 size={16} /> На весь экран
+            </Button>
+          )}
+          <Button className="ghost compact" onClick={() => navigate('quiz')}>
+            К игре
+          </Button>
+        </div>
+      ) : (
+        <>
+          <div className="q-row q-tabs">
+            <div className="q-actions">
+              <button
+                className="q-pick"
+                aria-pressed={screen === 'quiz'}
+                onClick={() => navigate('quiz')}
+              >
+                <Users size={16} /> Игра
+              </button>
+              {role.host && (
+                <button
+                  className="q-pick"
+                  aria-pressed={host}
+                  onClick={() => navigate('quiz-host')}
+                >
+                  Ведущий
+                </button>
+              )}
+              {me.is_owner && (
+                <button
+                  className="q-pick"
+                  aria-pressed={!!access}
+                  onClick={() => navigate('quiz-access')}
+                >
+                  Доступ
+                </button>
+              )}
+              <button className="q-pick" onClick={() => navigate('quiz-board')}>
+                <Monitor size={16} /> Общий экран
+              </button>
+            </div>
+            <span className="q-meta">
+              {
+                { hidden: 'Только владелец', testing: 'Закрытый тест', public: 'Для всего клуба' }[
+                  role.mode
+                ]
+              }
+            </span>
+          </div>
+        </>
+      )}
+      {access ? (
+        <PermissionsPanel people={people.filter((p) => p.id !== me.id)} refresh={refresh} />
+      ) : (
+        <>
+          {error && (
+            <p role="alert" className="alert error">
+              {error}
+            </p>
+          )}
+          {loaded && !id && board && (
+            <>
+              <BoardHeader phase="Ждём старта" />
+              <h2>Здесь появятся команды, когда ведущий откроет регистрацию.</h2>
+            </>
+          )}
+          {loaded && !id && !board && (
+            <section className="q-banner">
+              <div>
+                <div className="q-meta">ФКЖК · Квиз</div>
+                <h1>{host ? 'Подготовка игры' : 'Ждём старта'}</h1>
+                <p>
+                  {host
+                    ? 'Выберите шаблон или соберите свой квиз.'
+                    : role.host
+                      ? 'Откройте раздел «Ведущий», чтобы подготовить игру.'
+                      : 'Здесь появятся команды, когда ведущий откроет регистрацию.'}
+                </p>
+              </div>
+            </section>
+          )}
+          {id && (
+            <Live
+              key={id + display}
+              id={id}
+              display={display}
+              me={me}
+              people={people}
+              reload={reload}
+              denied={denied}
+            />
+          )}
+          {host && loaded && (
+            <Library
+              mode={role.mode}
+              tester={role.tester}
+              canOpen={!active}
+              opened={() => {
+                reload()
+                window.scrollTo(0, 0)
+              }}
+            />
+          )}
+          {!active && !board && games.length > 1 && (
+            <details>
+              <summary>Завершённые игры</summary>
+              {games.map((g) => (
+                <div key={g.id} className="q-row">
+                  <span>
+                    {g.title} · {new Date(g.created_at).toLocaleString('ru-RU')}
+                    {g.testing ? ' · Тест' : ''}
+                  </span>
+                  <Button
+                    className="secondary"
+                    onClick={() => {
+                      pick(g.id)
+                      window.scrollTo(0, 0)
+                    }}
+                  >
+                    Итоги
+                  </Button>
+                </div>
+              ))}
+            </details>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

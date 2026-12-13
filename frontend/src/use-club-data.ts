@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, DATA_CHANGED, hasToken, SESSION_EXPIRED, setToken } from './api'
+import {
+  api,
+  ApiError,
+  clearPrivateDrafts,
+  DATA_CHANGED,
+  hasToken,
+  SESSION_EXPIRED,
+  setToken,
+} from './api'
 import type { Match, Player } from './types'
 import { requestedGame } from './game-link'
 
@@ -171,6 +179,39 @@ export function useClubData() {
     if (!me || loading || loadedSelection.current === selectedId) return
     void loadMatch(selectedId).catch((error) => setLoadError(error.message))
   }, [selectedId, me?.id, loading])
+
+  useEffect(() => {
+    if (me && !me.section) clearPrivateDrafts()
+  }, [me?.id, me?.section?.id])
+
+  // Recheck the viewer's own permissions without advertising hidden modules.
+  useEffect(() => {
+    if (!me || loading) return
+    const generation = identityGeneration.current
+    let current = true
+    let pending = false
+    const update = async () => {
+      if (pending || !navigator.onLine || document.hidden || !hasToken()) return
+      pending = true
+      try {
+        const profile = await api<Player>('/me')
+        if (current && identityGeneration.current === generation && hasToken()) {
+          setMe((previous) => (previous?.id === profile.id ? profile : previous))
+        }
+      } catch {
+        // Session expiry is handled by api.ts. Keep the current view on network errors.
+      } finally {
+        pending = false
+      }
+    }
+    const timer = setInterval(() => void update(), 30000)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      current = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [me?.id, loading])
 
   useEffect(() => {
     if (!me || loading || (selectedId && ['completed', 'cancelled'].includes(match?.status ?? '')))

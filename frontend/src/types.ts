@@ -21,6 +21,8 @@ export type Player = TelegramProfile & {
   telegram_photo_url?: string
   is_admin?: boolean
   is_owner?: boolean
+  section?: { id: 'quiz'; label: string }
+  quiz?: { host: boolean; tester: boolean; mode: 'hidden' | 'testing' | 'public' }
   ratings?: { field: Average; keeper: Average }
   my_ratings?: Record<Position, OwnRating | null>
 }
