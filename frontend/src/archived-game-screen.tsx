@@ -185,10 +185,12 @@ export function ArchivedGameScreen({
         <div className="eyebrow">АРХИВ · СЕЗОН {m.season}</div>
         <h1>{gameDate}</h1>
         <div className="archive-game-meta">
-          <span>
-            <Clock3 size={16} />
-            {knownTime ? `${time(m.starts_at)} МСК` : 'Время не указано'}
-          </span>
+          {m.status !== 'cancelled' && (
+            <span>
+              <Clock3 size={16} />
+              {knownTime ? `${time(m.starts_at)} МСК` : 'Время не указано'}
+            </span>
+          )}
           <span>
             <MapPin size={16} />
             {m.location && m.location !== unknownLocation ? m.location : 'Место не указано'}

@@ -1,5 +1,55 @@
 import { expect, test } from './app-test'
 
+test('decimal averages and total stay separated from each other and the rating inputs', async ({
+  page,
+  request,
+}) => {
+  const { token } = await (await request.post('/api/auth/demo/player')).json()
+  const player = {
+    id: 9901,
+    alias: 'Полевой игрок',
+    guest: true,
+    ratings: { field: { attack: 2.11, defense: 4.22 }, keeper: { attack: null, defense: null } },
+    my_ratings: { field: { attack: 2.5, defense: 4.5, revision: 1 }, keeper: null },
+  }
+  await page.route('**/api/players', (route) => route.fulfill({ json: [player] }))
+  await page.addInitScript((token) => sessionStorage.setItem('fczhk-session', token), token)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Игроки', exact: true }).click()
+  const row = page.locator('.catalog-person')
+  await expect(row.locator('.catalog-average, .catalog-total')).toHaveText(['2,11', '4,22', '6,33'])
+
+  for (const [width, fontSize] of [
+    [320, 16],
+    [360, 16],
+    [390, 16],
+    [360, 20],
+  ]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = `${size}px`
+    }, fontSize)
+    const layout = await row.evaluate((tr) => {
+      const scores = [...tr.querySelectorAll('.catalog-average, .catalog-total')].map((cell) => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        return range.getBoundingClientRect()
+      })
+      const inputs = [...tr.querySelectorAll('input')]
+      const firstInput = inputs[0].getBoundingClientRect()
+      const container = tr.closest('.table-scroll')!
+      return {
+        gaps: scores.map((score, i) => (scores[i + 1] ?? firstInput).left - score.right),
+        inputsFit: inputs.every((input) => input.scrollWidth <= input.clientWidth),
+        tableFits: container.scrollWidth <= container.clientWidth,
+      }
+    })
+    expect(Math.min(...layout.gaps), `width ${width}, font ${fontSize}`).toBeGreaterThanOrEqual(4)
+    expect(layout.inputsFit).toBe(true)
+    expect(layout.tableFits).toBe(true)
+  }
+})
+
 test('catalog saves field and keeper votes inline and rejects a stale revision', async ({
   page,
   request,

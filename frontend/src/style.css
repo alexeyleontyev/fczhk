@@ -4410,7 +4410,7 @@ footer > span:first-child {
 .catalog-table {
   width: 100%;
   min-width: 310px;
-  table-layout: fixed;
+  table-layout: auto;
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--font-body);
@@ -4420,7 +4420,7 @@ footer > span:first-child {
   width: 100px;
 }
 .catalog-average-col {
-  width: 28px;
+  width: 4ch;
 }
 .catalog-own-col {
   width: 44px;
@@ -4440,7 +4440,7 @@ footer > span:first-child {
   color: var(--muted);
   background: #f6f8f3;
 }
-.catalog-table th:first-child,
+.catalog-table tr:first-child th:first-child,
 .catalog-table .catalog-name {
   text-align: left;
   padding-left: 10px;
@@ -4481,6 +4481,10 @@ footer > span:first-child {
   text-align: left;
   font-size: var(--font-small);
 }
+.catalog-table :is(.catalog-average, .catalog-total) {
+  padding-inline: 3px;
+  white-space: nowrap;
+}
 .catalog-average {
   color: #6d7e65;
   font-size: var(--font-small);
@@ -4492,7 +4496,7 @@ footer > span:first-child {
   width: 40px;
   max-width: 100%;
   height: 40px;
-  min-width: 0;
+  min-width: 2.75ch;
   border: 1px solid #d9e2d2;
   border-radius: var(--radius-small);
   padding: 3px 1px;
@@ -4761,8 +4765,9 @@ footer > span:first-child {
   .catalog-table {
     min-width: 274px;
   }
-  .catalog-average-col {
-    width: 24px;
+  .catalog-table tr:first-child th:first-child,
+  .catalog-table .catalog-name {
+    padding-left: 2px;
   }
   .catalog-own-col {
     width: 36px;

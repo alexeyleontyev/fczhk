@@ -79,9 +79,9 @@ export function ArchiveScreen({
             <strong className="archive-score">
               {game.result
                 ? `${game.result.score.white} : ${game.result.score.black}`
-                : !(game.time_known ?? !game.historical)
-                  ? '—'
-                  : `${time(game.starts_at)}`}
+                : game.status !== 'cancelled' && (game.time_known ?? !game.historical)
+                  ? time(game.starts_at)
+                  : '—'}
               {game.result && !game.result.completed && <small>черновик</small>}
             </strong>
             <span className={`status-pill ${game.status}`}>{status[game.status]}</span>
