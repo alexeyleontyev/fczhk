@@ -88,16 +88,19 @@ test('remove field and keeper votes, cancel, re-rate, preserve drafts on conflic
     page.getByRole('button', { name: `Удалить мою оценку: ${guest.alias}`, exact: true })
   await answerConfirmation(remove(), false, 'Удалить мою оценку')
   expect((await read('field')).own.revision).toBe(1)
+  // The local confirmation appears before the catalog has finished refreshing.
+  const nextCatalog = () =>
+    page.waitForResponse((r) => r.url().endsWith('/api/players') && r.request().method() === 'GET')
+  const afterRemoval = nextCatalog()
   await answerConfirmation(remove(), true, 'полевой')
+  await (await afterRemoval).finished()
   await expect(page.getByLabel(`Моя атака: ${guest.alias}`, { exact: true })).toHaveValue('')
   await expect(page.getByRole('status').filter({ hasText: 'Оценка удалена:' })).toBeVisible()
   expect((await read('field')).own.withdrawn).toBe(true)
   expect((await read('keeper')).own.defense).toBe(4)
   await page.getByLabel(`Моя атака: ${guest.alias}`, { exact: true }).fill('2')
   await page.getByLabel(`Моя защита: ${guest.alias}`, { exact: true }).fill('1')
-  const catalogRefresh = page.waitForResponse(
-    (r) => r.url().endsWith('/api/players') && r.request().method() === 'GET',
-  )
+  const catalogRefresh = nextCatalog()
   await page.getByRole('button', { name: `Сохранить оценки: ${guest.alias}`, exact: true }).click()
   const refreshed = await catalogRefresh
   await refreshed.finished()

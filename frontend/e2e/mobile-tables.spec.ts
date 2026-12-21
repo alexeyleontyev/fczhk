@@ -7,7 +7,7 @@ test('decimal averages and total stay separated from each other and the rating i
   const { token } = await (await request.post('/api/auth/demo/player')).json()
   const player = {
     id: 9901,
-    alias: 'Полевой игрок',
+    alias: 'Полевой игрок 1234567890123',
     guest: true,
     ratings: { field: { attack: 2.11, defense: 4.22 }, keeper: { attack: null, defense: null } },
     my_ratings: { field: { attack: 2.5, defense: 4.5, revision: 1 }, keeper: null },

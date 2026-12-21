@@ -4408,6 +4408,7 @@ footer > span:first-child {
   font-size: 15px;
 }
 .catalog-table {
+  position: relative;
   width: 100%;
   min-width: 310px;
   table-layout: auto;
@@ -4496,7 +4497,7 @@ footer > span:first-child {
   width: 40px;
   max-width: 100%;
   height: 40px;
-  min-width: 2.75ch;
+  min-width: 3ch;
   border: 1px solid #d9e2d2;
   border-radius: var(--radius-small);
   padding: 3px 1px;
