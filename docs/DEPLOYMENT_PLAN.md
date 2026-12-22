@@ -109,6 +109,42 @@ docker build -t fczhk:local .
 bash scripts/smoke-image.sh fczhk:local
 ```
 
+### Очистка образов на проде
+
+На `fczhk.top` за файлом `/opt/fczhk/.local/release-image` следит
+`fczhk-image-cleanup.path`. При ручном выпуске через SSH тоже держите
+`flock` на `.local/deploy.lock`, запишите digest новой версии в `.local/attempted-image`,
+а предыдущей рабочей версии в `.local/previous-image`. Атомарно замените
+`.local/release-image` только после успешной проверки готовности.
+
+После освобождения блокировки служба проверяет оба локальных образа, здоровье
+`app` и `worker` на новой версии и ответ `/api/health/ready` через локальный HTTPS.
+Она сохраняет текущий и предыдущий образы по digest. Удалению подлежат только
+неиспользуемые образы `ghcr.io/alexeyleontyev/fczhk`. Образы с другими именами
+репозиториев и образы любых контейнеров, включая остановленные, сохраняются.
+При откате, несовпадении версий или ошибке проверок удаления не будет.
+
+Для установки или обновления выполните от root из каталога с файлами выпуска.
+Копия скрипта вне рабочего дерева продолжит работать при смене версии приложения.
+
+```sh
+install -m 0755 scripts/cleanup_images.py /usr/local/sbin/fczhk-cleanup-images
+install -m 0644 deploy/fczhk-image-cleanup.path deploy/fczhk-image-cleanup.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now fczhk-image-cleanup.path
+```
+
+Для проверки списка без удаления и просмотра журнала выполните
+
+```sh
+cd /opt/fczhk
+python3 -I /usr/local/sbin/fczhk-cleanup-images
+systemctl status fczhk-image-cleanup.path
+journalctl -u fczhk-image-cleanup.service -n 30 --no-pager
+```
+
+Команда `systemctl disable --now fczhk-image-cleanup.path` отключает будущие запуски.
+
 ## Импорт истории и оценок
 
 Импортёры и карты соответствия включены в образ. XLSX монтируются read-only; .local/demo.db в production не переносится. Импорт выполнять в окно обслуживания, сначала dry run, затем запись. Перед импортом в непустую БД разобрать совпадения имён и карточек; автоматическое совпадение alias не доказывает личность. Импорт истории применяет явную карту `aliases`, повторно использует точный alias и подтверждённые связи карточек, в том числе из аудита. При неоднозначности запись блокируется; сходство имён не подтверждает личность. Не продолжать импорт только потому, что dry run успешно разобрал XLSX.

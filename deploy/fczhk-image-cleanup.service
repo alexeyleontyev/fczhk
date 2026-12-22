@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep the current and previous FCZHK Docker images
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/fczhk
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/fczhk-cleanup-images --apply
+TimeoutStartSec=45min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
