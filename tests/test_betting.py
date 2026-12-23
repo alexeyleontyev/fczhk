@@ -97,10 +97,11 @@ def _league(db, rng, n_matches=30):
     return field, keepers
 
 
-def _upcoming(db, field, keepers, version=1):
+def _upcoming(db, field, keepers, version=1, *, starts_at=None):
+    starts_at = starts_at or now() + timedelta(days=3)
     m = Match(
-        game_day=(now() + timedelta(days=3)).date().isoformat(),
-        starts_at=now() + timedelta(days=3),
+        game_day=starts_at.date().isoformat(),
+        starts_at=starts_at,
         location="Поле",
         status="approved",
         approved_version=version,

@@ -28,10 +28,10 @@ if __name__ == "__main__":
         with factory() as db, db.begin():
             field, keepers = _league(db, np.random.default_rng(7))
             odds.refit_if_needed(db)
+            # Use the final dates before the first flush, clear of the demo Friday.
+            first = now() + timedelta(days=10)
             for index in range(4):
-                match = _upcoming(db, field, keepers)
-                match.starts_at = now() + timedelta(days=10 + index)
-                match.game_day = match.starts_at.date().isoformat()
+                match = _upcoming(db, field, keepers, starts_at=first + timedelta(days=index))
                 match.location = f"Линия ставок · {index}"
                 db.flush()
             player = db.scalar(select(Player).where(Player.telegram_id == 1002))
