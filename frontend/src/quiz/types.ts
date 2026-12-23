@@ -17,14 +17,23 @@ export const modes = {
   combined: 'Вопросы и общий лимит',
   manual: 'Вручную',
 }
-export type Media = { id: string; mime: string; send_to_players?: boolean }
+export type Media = {
+  id: string
+  mime: string
+  send_to_players?: boolean
+  on_answer?: boolean
+  autoplay?: boolean
+}
 export type Question = {
   kind: Kind
   prompt: string
   items: string[]
   options: string[]
   points: number
+  fixed_stakes?: boolean
   penalty: number
+  missed_penalty?: number
+  comma_slots?: number[]
   explanation?: string
   solution?: string[]
   seconds: number
@@ -32,9 +41,21 @@ export type Question = {
   media: Media[]
   all_or_nothing: boolean
 }
-export type Editable = Question & { solution: string[] }
+export type Editable = Question & {
+  solution: string[]
+  part_aliases?: string[][]
+  shuffle_options?: boolean
+}
+export type CommaRate = Pick<Question, 'points' | 'penalty' | 'missed_penalty'>
+export type IntroRate = Required<CommaRate> & {
+  question: number
+  correct?: number
+  slots?: number
+}
 export type Round = {
   title: string
+  intro_video?: Media
+  outro_video?: Media
   rules: string
   mode: keyof typeof modes
   seconds: number
@@ -66,6 +87,8 @@ export type Game = {
   individual: boolean
   version: number
   server_time: number
+  round_video?: Media
+  variable_seconds?: boolean
   video?: { media_id: string; playing: boolean; position: number; at: number }
   phase: 'lobby' | 'intro' | 'play' | 'extra' | 'review' | 'reveal' | 'table' | 'finished'
   deadline: number | null
@@ -82,6 +105,7 @@ export type Game = {
   submitted: number[]
   count: number
   round_title: string
+  comma_scoring: IntroRate[]
   rules: string
   extra: number
   mode: Round['mode']
@@ -92,3 +116,12 @@ export type Game = {
 export type Screen = 'player' | 'host' | 'board'
 export type Execute = (path: string, body: object, method?: string) => Promise<void>
 export const signed = (n: number) => (n > 0 ? '+' + n : String(n))
+export const fixedStakes = [2, 4] as const
+export function stakeRule(q: Question) {
+  return fixedStakes.map((s) => 'Ставка ' + s + ' → +' + (q.points + s) + ' / −' + s).join(' · ')
+}
+
+export function commaRule(q: CommaRate) {
+  const cost = (n: number) => (n ? '−' + n : '0')
+  return `Верная +${q.points} · Лишняя ${cost(q.penalty)} · Пропущенная ${cost(q.missed_penalty ?? 0)}`
+}

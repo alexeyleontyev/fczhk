@@ -6,10 +6,10 @@ import { Button } from '../ui'
 import type { Player } from '../types'
 import { Library } from './editor'
 import { Controls, PermissionsPanel, Review, SheetProgress, TeamList } from './host'
-import { Sheet, Solution, Task } from './sheet'
-import { modes, signed, type Execute, type Game, type Screen } from './types'
-import { BoardHeader, BoardQuestion } from './board'
-import { VideoPlayer } from './video'
+import { CommaText, Sheet, Solution, Task } from './sheet'
+import { commaRule, modes, signed, type Execute, type Game, type Screen } from './types'
+import { BoardHeader, BoardQuestion, quantity } from './board'
+import { PlayerVideo, VideoPlayer } from './video'
 import styles from './quiz.css?inline'
 import boardStyles from './board.css?inline'
 
@@ -86,6 +86,37 @@ function Clock({ g, board = false }: { g: Game; board?: boolean }) {
   )
 }
 
+function CommaIntro({ g }: { g: Game }) {
+  const rate = g.comma_scoring[0]
+  const rules: [string, number][] = [
+    ['Правильная запятая', rate.points],
+    ['Лишняя запятая', -rate.penalty],
+    ['Пропущенная запятая', -rate.missed_penalty],
+  ]
+  return (
+    <section className="q-task q-comma-intro">
+      <div className="q-comma-time">
+        <Timer aria-hidden="true" size="1.15em" />
+        {g.total % 60 === 0
+          ? quantity(g.total / 60, 'минута', 'минуты', 'минут')
+          : quantity(g.total, 'секунда', 'секунды', 'секунд')}
+      </div>
+      <h2>{g.rules || 'Расставьте запятые'}</h2>
+      <dl>
+        {rules.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>
+              {value > 0 ? '+' : value < 0 ? '−' : ''}
+              {quantity(Math.abs(value), 'балл', 'балла', 'баллов')}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
 function Table({ g }: { g: Game }) {
   return (
     <section>
@@ -136,7 +167,7 @@ function Presentation({ g, execute, busy }: { g: Game; execute?: Execute; busy: 
       )}
       <Task q={q} game={g.id} />
       {q.media
-        .filter((m) => m.mime.startsWith('video/'))
+        .filter((m) => !m.mime.startsWith('image/'))
         .map((m) => (
           <VideoPlayer key={m.id} media={m} game={g} execute={execute} busy={busy} />
         ))}
@@ -144,7 +175,11 @@ function Presentation({ g, execute, busy }: { g: Game; execute?: Execute; busy: 
         <Solution q={q} />
       ) : (
         <>
-          {q.words && <p>{q.words.join(' ')}</p>}
+          {q.words && (
+            <p className="q-passage">
+              <CommaText q={q} />
+            </p>
+          )}
           <div className="q-pairs">
             {[q.items, q.options].map(
               (list, i) =>
@@ -246,6 +281,8 @@ function Live({
   }
   if (!game) return <p role="status">{connection || 'Загружаем игру…'}</p>
   const g = game
+  const clip = g.round_video
+  const phaseLabel = clip ? (g.phase === 'intro' ? 'Вступление' : 'Завершение') : phases[g.phase]
   const team = g.teams.find((t) => t.members.some((p) => p.id === me.id))
   const invite = g.invite || location.origin + '/?screen=quiz'
   const lobby = g.phase === 'lobby',
@@ -253,7 +290,7 @@ function Live({
   const content = (
     <>
       {board ? (
-        <BoardHeader g={g} phase={phases[g.phase]}>
+        <BoardHeader g={g} phase={phaseLabel}>
           <Clock g={g} board />
         </BoardHeader>
       ) : (
@@ -261,7 +298,7 @@ function Live({
           <div>
             <div className="q-meta">
               {g.testing ? 'Тест · ' : ''}
-              {phases[g.phase]}
+              {phaseLabel}
             </div>
             <h1>{lobby || table ? g.title : g.round_title}</h1>
             <div>
@@ -286,7 +323,14 @@ function Live({
           {error || connection}
         </p>
       )}
-      {host && g.phase !== 'finished' && <Controls g={g} busy={busy} execute={execute} />}
+      {host && g.phase !== 'finished' && (
+        <Controls
+          key={JSON.stringify([g.round, g.comma_scoring])}
+          g={g}
+          busy={busy}
+          execute={execute}
+        />
+      )}
       {lobby && board && (
         <div className="q-invite">
           <QRCodeSVG value={invite} size={180} marginSize={3} />
@@ -308,22 +352,66 @@ function Live({
           busy={busy}
         />
       )}
-      {g.phase === 'intro' && (
-        <section className="q-task">
-          <h2>Правила раунда</h2>
-          <p>{g.rules || 'Обсудите вопросы и заполните бланк до закрытия раунда.'}</p>
-          <p>
-            Вопросов {g.count} · {modes[g.mode]}
-            {['question', 'combined'].includes(g.mode) && <> · На вопрос {g.seconds} с</>}
-            {['round', 'combined'].includes(g.mode) && <> · На раунд {g.total} с</>} · На проверку{' '}
-            {g.extra} с
-          </p>
-        </section>
-      )}
+      {clip &&
+        (board || host ? (
+          <section className="q-round-screen">
+            <VideoPlayer
+              key={clip.id}
+              media={clip}
+              game={g}
+              execute={host ? execute : undefined}
+              busy={busy}
+            />
+            {host && (
+              <small>
+                {g.phase === 'intro'
+                  ? 'После вступления нажмите «Открыть раунд».'
+                  : 'Бланки закрыты. Можно проверять ответы во время ролика. Затем нажмите «Начать разбор».'}
+              </small>
+            )}
+          </section>
+        ) : (
+          <PlayerVideo key={clip.id} media={clip} gameId={g.id} />
+        ))}
+      {g.phase === 'intro' &&
+        !(board && clip) &&
+        (!host &&
+        g.count === 1 &&
+        g.comma_scoring.length === 1 &&
+        g.mode === 'round' &&
+        !g.extra ? (
+          <CommaIntro g={g} />
+        ) : (
+          <section className="q-task">
+            <h2>Правила раунда</h2>
+            <p>{g.rules || 'Обсудите вопросы и заполните бланк до закрытия раунда.'}</p>
+            {g.comma_scoring.map((rate) => (
+              <p key={rate.question}>
+                {g.count > 1 && <>Вопрос {rate.question + 1} · </>}
+                <strong>{commaRule(rate)}</strong>
+              </p>
+            ))}
+            <p>
+              Вопросов {g.count} · {modes[g.mode]}
+              {['question', 'combined'].includes(g.mode) && (
+                <>
+                  {' '}
+                  ·{' '}
+                  {g.variable_seconds
+                    ? 'Время зависит от вопроса'
+                    : 'На вопрос ' + g.seconds + ' с'}
+                </>
+              )}
+              {['round', 'combined'].includes(g.mode) && <> · На раунд {g.total} с</>} · На проверку{' '}
+              {g.extra} с
+            </p>
+          </section>
+        ))}
       {table && <Table g={g} />}
       {!lobby &&
         !table &&
         g.phase !== 'intro' &&
+        !(board && clip) &&
         (host || board ? (
           <Presentation key={g.round} g={g} execute={host ? execute : undefined} busy={busy} />
         ) : (
@@ -375,7 +463,7 @@ function Live({
   if (!host) return content
   return (
     <div className="q-host-layout">
-      <div>{content}</div>
+      <div className={clip && g.phase === 'review' ? 'q-outro-check' : undefined}>{content}</div>
       {(g.phase === 'play' || g.phase === 'extra') && <SheetProgress g={g} />}
     </div>
   )

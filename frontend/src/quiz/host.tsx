@@ -3,8 +3,9 @@ import { CircleCheck } from 'lucide-react'
 import { fetchJson as api } from '../api'
 import { Button } from '../ui'
 import type { Player } from '../types'
+import { CommaFields, CommaPreview } from './editor'
 import { formatted, Solution } from './sheet'
-import { type Execute, type Game, signed, type Team } from './types'
+import { commaRule, type Execute, type Game, signed, stakeRule, type Team } from './types'
 
 const visibility = { hidden: 'Скрыто', testing: 'Закрытое тестирование', public: 'Доступно всем' }
 type Permissions = {
@@ -333,6 +334,15 @@ function nextLabel(g: Game) {
 }
 
 export function Controls({ g, execute, busy }: { g: Game; execute: Execute; busy: boolean }) {
+  const [rates, setRates] = useState(g.comma_scoring)
+  const changed = rates.some((r, i) => {
+    const saved = g.comma_scoring[i]
+    return (
+      r.points !== saved.points ||
+      r.penalty !== saved.penalty ||
+      r.missed_penalty !== saved.missed_penalty
+    )
+  })
   const cmd = (action: string, seconds = 0, timer = 'deadline') =>
     void execute('control', { version: g.version, action, seconds, timer })
   const [timer, choose] = useState<'deadline' | 'limit'>('deadline')
@@ -345,9 +355,74 @@ export function Controls({ g, execute, busy }: { g: Game; execute: Execute; busy
   const label = nextLabel(g)
   return (
     <section className="q-controls" aria-label="Пульт ведущего">
+      {g.phase === 'intro' && rates.length > 0 && (
+        <form
+          className="q-comma-scoring"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!busy && changed)
+              void execute(
+                'comma-scoring',
+                {
+                  version: g.version,
+                  rates: rates.map(({ question, points, penalty, missed_penalty }) => ({
+                    question,
+                    points,
+                    penalty,
+                    missed_penalty,
+                  })),
+                },
+                'PUT',
+              )
+          }}
+        >
+          <h2>Баллы за запятые</h2>
+          <small>Только для этой игры. Штрафы вводите без минуса. Ноль отключает штраф.</small>
+          {rates.map((rate, i) => (
+            <fieldset key={rate.question} disabled={busy}>
+              {g.count > 1 && <legend>Вопрос {rate.question + 1}</legend>}
+              <div className="q-grid">
+                <CommaFields
+                  rate={rate}
+                  update={(patch) =>
+                    setRates((old) =>
+                      old.map((item, n) => (n === i ? { ...item, ...patch } : item)),
+                    )
+                  }
+                />
+              </div>
+              {rate.slots !== undefined && rate.correct !== undefined && (
+                <CommaPreview rate={rate} count={rate.slots} correct={rate.correct} />
+              )}
+            </fieldset>
+          ))}
+          <div className="q-actions">
+            <Button type="submit" className="secondary compact" disabled={busy || !changed}>
+              Применить баллы
+            </Button>
+            {changed ? (
+              <Button
+                type="button"
+                className="ghost compact"
+                disabled={busy}
+                onClick={() => setRates(g.comma_scoring)}
+              >
+                Отменить правки
+              </Button>
+            ) : (
+              <small>После старта условия фиксируются.</small>
+            )}
+          </div>
+          {changed && (
+            <small role="status">Перед стартом примените баллы или отмените правки.</small>
+          )}
+        </form>
+      )}
       <div className="q-actions">
         <Button
-          disabled={busy || g.paused_at !== null || (g.phase === 'lobby' && !g.teams.length)}
+          disabled={
+            busy || changed || g.paused_at !== null || (g.phase === 'lobby' && !g.teams.length)
+          }
           onClick={() => (label === 'Закрыть бланки' ? close() : cmd('next'))}
         >
           {label}
@@ -421,7 +496,7 @@ export function Review({ g, execute, busy }: { g: Game; execute: Execute; busy: 
     groups.set(key, [...(groups.get(key) || []), t])
   }
   return (
-    <section>
+    <section className="q-review">
       {g.phase === 'review' && (
         <>
           <h2>Проверка бланков</h2>
@@ -440,6 +515,8 @@ export function Review({ g, execute, busy }: { g: Game; execute: Execute; busy: 
             ))}
           </div>
           <h3>{q.prompt}</h3>
+          {q.fixed_stakes && <small>{stakeRule(q)}</small>}
+          {q.kind === 'commas' && <small>{commaRule(q)}</small>}
           <Solution q={q} />
         </>
       )}
@@ -465,7 +542,7 @@ export function Review({ g, execute, busy }: { g: Game; execute: Execute; busy: 
               <strong>{formatted(q, a.value)}</strong>
               <small>
                 {teams.map((t) => t.name).join(' · ')}
-                {a.stake ? ' · Ставка ' + a.stake : ''}
+                {a.stake && (!q.fixed_stakes || a.value.length) ? ' · Ставка ' + a.stake : ''}
               </small>
             </div>
             <div className="q-actions">

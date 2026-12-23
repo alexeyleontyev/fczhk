@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Check, ClipboardCheck } from 'lucide-react'
 import { Attachment } from './editor'
 import { VideoPlayer } from './video'
-import { Solution } from './sheet'
-import { kinds, type Game, type Question } from './types'
+import { CommaText, Solution } from './sheet'
+import { commaRule, kinds, stakeRule, type Game, type Question } from './types'
 
 export function BoardHeader({
   g,
@@ -43,13 +43,14 @@ export function BoardHeader({
 }
 
 const plurals = new Intl.PluralRules('ru')
-function quantity(n: number, one: string, few: string, many: string) {
+export function quantity(n: number, one: string, few: string, many: string) {
   const form = plurals.select(n)
   return n + ' ' + (form === 'one' ? one : form === 'few' ? few : many)
 }
 
 function rubric(q: Question) {
-  if (q.kind === 'commas') return 'Верная +1 · Лишняя −1'
+  if (q.fixed_stakes) return stakeRule(q)
+  if (q.kind === 'commas') return commaRule(q)
   if (q.kind === 'wager') return kinds.wager
   const partial = (q.kind === 'pairs' || q.kind === 'parts') && !q.all_or_nothing
   const points = quantity(q.points, 'балл', 'балла', 'баллов')
@@ -92,7 +93,19 @@ function BoardContent({ q, reveal }: { q: Question; reveal: boolean }) {
   if (q.kind === 'single' || q.kind === 'multiple')
     return <BoardList items={q.options} letters solution={reveal ? q.solution : undefined} />
   if (reveal) return <Solution q={q} />
-  if (q.kind === 'commas') return <p className="q-passage">{q.words?.join(' ')}</p>
+  if (q.kind === 'commas')
+    return (
+      <p className="q-passage">
+        <CommaText q={q} />
+      </p>
+    )
+  if (q.kind === 'pairs' && q.options.every((o) => /^\p{Lu}$/u.test(o)))
+    return (
+      <div className="q-letter-pairs">
+        <BoardList items={q.items} />
+        <strong>{[...q.options].sort().join(' · ')}</strong>
+      </div>
+    )
   if (q.kind === 'pairs')
     return (
       <div className="q-board-pairs">
@@ -150,6 +163,20 @@ export function BoardQuestion({ g }: { g: Game }) {
   const reveal = g.phase === 'reveal'
   const index = reveal ? g.index : g.presented
   const q = g.questions[index]
+  const oneVideo = q.media.length === 1 && q.media[0].mime.startsWith('video/')
+  const videoChoice = oneVideo && q.kind === 'single' && q.options.length === 2
+  const pictures = q.media.length > 0 && q.media.every((m) => m.mime.startsWith('image/'))
+  const long = q.prompt.length > 300
+  // Keep the closing question alongside the answer gallery after a long reading.
+  const prompt =
+    reveal && pictures && long && ['text', 'parts'].includes(q.kind)
+      ? q.prompt.trim().split('\n').at(-1)!
+      : q.prompt
+  const film =
+    q.kind === 'text' && oneVideo && (!reveal || (q.media[0].on_answer && !q.explanation))
+  const music =
+    q.kind === 'parts' && q.items.length === 2 && q.media.some((m) => m.mime.startsWith('audio/'))
+  const cover = music && reveal && q.media.find((m) => m.mime.startsWith('image/'))
   const question = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const content = question.current!
@@ -176,30 +203,50 @@ export function BoardQuestion({ g }: { g: Game }) {
   }, [g.phase, index, g.paused_at])
   return (
     <>
-      <section ref={question} className="q-board-question">
+      <section
+        ref={question}
+        className={film ? 'q-board-question q-film' : 'q-board-question'}
+        data-video-choice={videoChoice || undefined}
+        data-images={pictures ? q.media.length : undefined}
+        data-reading={prompt.length > 300 || undefined}
+      >
         <div className="q-board-meta">
           <strong>
-            Вопрос {index + 1} из {g.count}
+            {film && reveal ? 'Ответ' : 'Вопрос'} {index + 1} из {g.count}
           </strong>
+          {film && <h2>{reveal ? q.solution?.[0] : q.prompt}</h2>}
           <span>{rubric(q)}</span>
         </div>
-        <h2 className="q-prompt">
-          {q.prompt
-            .split(/(\d+:\d+)/)
-            .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
-        </h2>
+        {film ? null : cover && q.solution ? (
+          <div className="q-album">
+            <Attachment key={cover.id} media={cover} game={g.id} />
+            <div>
+              <strong>{q.solution[0]}</strong>
+              <h2 className="q-prompt">{q.solution[1]}</h2>
+              {q.explanation && <p>{q.explanation}</p>}
+            </div>
+          </div>
+        ) : (
+          <h2 className="q-prompt">
+            {prompt
+              .split(/(\d+:\d+)/)
+              .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
+          </h2>
+        )}
         {q.media.length > 0 && (
           <div className="q-board-media">
-            {q.media.map((m) =>
-              m.mime.startsWith('video/') ? (
-                <VideoPlayer key={m.id} media={m} game={g} />
-              ) : (
-                <Attachment key={m.id} media={m} game={g.id} />
-              ),
-            )}
+            {q.media
+              .filter((m) => m !== cover)
+              .map((m) =>
+                !m.mime.startsWith('image/') ? (
+                  <VideoPlayer key={m.id} media={m} game={g} />
+                ) : (
+                  <Attachment key={m.id} media={m} game={g.id} />
+                ),
+              )}
           </div>
         )}
-        <BoardContent q={q} reveal={reveal} />
+        {!cover && !film && <BoardContent q={q} reveal={reveal} />}
       </section>
       <BoardFoot g={g} q={q} index={index} />
     </>

@@ -4,8 +4,11 @@ import { Button } from '../ui'
 import { Attachment } from './editor'
 import { PlayerVideo } from './video'
 import {
+  commaRule,
+  fixedStakes,
   kinds,
   signed,
+  stakeRule,
   type Answer,
   type Execute,
   type Game,
@@ -164,6 +167,48 @@ export function formatted(q: Question, values: string[]) {
   return values.join(q.kind === 'order' ? ' → ' : ' · ')
 }
 
+export function CommaText({
+  q,
+  value = [],
+  edit,
+  disabled,
+}: {
+  q: Question
+  value?: string[]
+  edit?: (v: string[]) => void
+  disabled?: boolean
+}) {
+  if (!q.comma_slots) return q.words?.join(' ')
+  const slots = new Map(q.comma_slots.map((word, i) => [word, i + 1]))
+  return q.words?.map((word, i) => {
+    const slot = slots.get(i + 1)
+    if (!slot) return word + ' '
+    const gap = String(i + 1)
+    const on = value.includes(gap)
+    return (
+      <span key={i}>
+        <span className="q-slot-word">
+          {word}
+          {edit ? (
+            <button
+              type="button"
+              className="q-slot"
+              disabled={disabled}
+              aria-label={'Место для запятой ' + slot}
+              aria-pressed={on}
+              onClick={() => edit(toggle(value, gap))}
+            >
+              {on && <strong>,</strong>}
+            </button>
+          ) : (
+            <span className="q-slot" />
+          )}
+        </span>{' '}
+      </span>
+    )
+  })
+}
+
 function Inputs({
   q,
   entry,
@@ -179,6 +224,7 @@ function Inputs({
 }) {
   const v = entry.value,
     kind = q.kind
+  const stake = q.fixed_stakes ? entry.stake || fixedStakes[0] : undefined
   const [left, select] = useState<number | null>(null)
   function row(index: number, text: string) {
     const next = q.items.map((_, i) =>
@@ -186,6 +232,16 @@ function Inputs({
     )
     edit(next.some(Boolean) ? next : [])
   }
+  if (kind === 'commas' && q.comma_slots)
+    return (
+      <>
+        <p>Нажмите на пропуск, чтобы поставить запятую, и повторно — чтобы убрать её.</p>
+        <div className="q-words">
+          <CommaText q={q} value={v} edit={edit} disabled={disabled} />
+        </div>
+        <small aria-live="polite">Поставлено запятых {v.length}</small>
+      </>
+    )
   if (kind === 'commas')
     return (
       <>
@@ -209,7 +265,7 @@ function Inputs({
             )
           })}
         </div>
-        <small>Запятых {v.length} · Верная +1 · Лишняя −1</small>
+        <small>Запятых {v.length}</small>
       </>
     )
   if (kind === 'pairs')
@@ -292,7 +348,7 @@ function Inputs({
               key={o}
               aria-pressed={v.includes(o)}
               disabled={disabled}
-              onClick={() => edit(kind === 'single' ? [o] : toggle(v, o))}
+              onClick={() => edit(kind === 'single' ? [o] : toggle(v, o), stake)}
             >
               <b>
                 {kind === 'order'
@@ -305,6 +361,25 @@ function Inputs({
             </button>
           ))}
         </div>
+        {q.fixed_stakes && (
+          <div className="q-stakes" role="group" aria-label="Ставка на этот ответ">
+            {fixedStakes.map((s) => (
+              <button
+                type="button"
+                className="q-pick"
+                key={s}
+                disabled={disabled}
+                aria-pressed={stake === s}
+                onClick={() => edit(v, s)}
+              >
+                <b>Ставка +{s}</b>
+                <span>
+                  Верно +{q.points + s} · Ошибка −{s}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </>
     )
   return (
@@ -340,8 +415,10 @@ function Inputs({
 
 export function Solution({ q, entry }: { q: Question; entry?: Answer }) {
   if (!q.solution) return null
+  const illustrated =
+    q.kind === 'parts' && q.media.some((m) => m.on_answer && m.mime.startsWith('image/'))
   return (
-    <section className="q-solution">
+    <section className={illustrated ? 'q-solution q-illustrated' : 'q-solution'}>
       <strong>Правильный ответ</strong>
       {q.kind === 'commas' ? (
         <p>
@@ -359,14 +436,20 @@ export function Solution({ q, entry }: { q: Question; entry?: Answer }) {
           })}
         </p>
       ) : (
-        <p>{formatted(q, q.solution)}</p>
+        <p>{illustrated ? q.solution.join(' — ') : formatted(q, q.solution)}</p>
       )}
       {entry && (
         <div>
           {q.kind === 'commas' ? (
             <small>Зелёные — верные, красные — лишние, оранжевые — пропущенные</small>
           ) : (
-            <>Ваш ответ — {formatted(q, entry.value)}</>
+            <>
+              Ваш ответ —{' '}
+              {illustrated && entry.value.some(Boolean)
+                ? entry.value.map((v) => v || '…').join(' · ')
+                : formatted(q, entry.value)}
+              {q.fixed_stakes && entry.value.length > 0 && <> · Ставка {entry.stake}</>}
+            </>
           )}
           <strong>Баллы за вопрос {signed(entry.score ?? 0)}</strong>
         </div>
@@ -380,8 +463,9 @@ export function Task({ q, game }: { q: Question; game: number }) {
   return (
     <>
       <div className="q-meta">
-        {kinds[q.kind]}{' '}
-        {q.kind !== 'wager' && q.kind !== 'commas' && (
+        {q.fixed_stakes ? stakeRule(q) : kinds[q.kind]}{' '}
+        {q.kind === 'commas' && <>· {commaRule(q)}</>}
+        {!q.fixed_stakes && q.kind !== 'wager' && q.kind !== 'commas' && (
           <>
             {' '}
             · +{q.points}
@@ -392,7 +476,7 @@ export function Task({ q, game }: { q: Question; game: number }) {
       </div>
       <h2 className="q-prompt">{q.prompt}</h2>
       {q.media
-        .filter((m) => !m.mime.startsWith('video/'))
+        .filter((m) => m.mime.startsWith('image/'))
         .map((m) => (
           <Attachment key={m.id} media={m} game={game} />
         ))}
@@ -424,13 +508,16 @@ export function Sheet({
   const max = Math.max(
     0,
     (team?.score || 0) -
-      Object.entries(sheet).reduce((s, [id, a]) => s + (+id === i ? 0 : a.stake), 0),
+      Object.entries(sheet).reduce(
+        (s, [id, a]) => s + (+id !== i && g.questions[+id]?.kind === 'wager' ? a.stake : 0),
+        0,
+      ),
   )
   const playing = ['play', 'extra'].includes(g.phase)
   return (
     <>
       {!reveal && (
-        <div className="q-actions q-sheet">
+        <div className="q-actions q-sheet" data-count={g.count}>
           {Array.from({ length: g.count }, (_, n) => (
             <button
               key={n}
@@ -462,7 +549,7 @@ export function Sheet({
         <section className="q-task" key={i}>
           <Task q={q} game={g.id} />
           {q.media
-            .filter((m) => m.mime.startsWith('video/') && m.send_to_players === true)
+            .filter((m) => !m.mime.startsWith('image/') && m.send_to_players === true)
             .map((m, index, list) => (
               <PlayerVideo
                 key={m.id}

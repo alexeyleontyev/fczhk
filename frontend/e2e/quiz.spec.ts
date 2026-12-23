@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { autoEnterClub, expect, test, type Page } from './app-test'
 
 test('public client contains no quiz screens, styles, links or labels', async ({ request }) => {
@@ -167,6 +167,13 @@ test('private team quiz, captain sheet, independent board, reveal and final', as
     await host('Ведущий')
     await host('Пример на 10 вопросов')
     await ok(page)
+    await page.locator('.q-chapter').nth(1).click()
+    await page.getByLabel('Только отмеченные места для запятых').check()
+    await page.locator('.q-slot-editor').getByRole('button', { name: 'Когда' }).click()
+    await expect(
+      page.getByText(/Всего мест 3 · Верных 2 · Ложных 1 · За выбор всех \+1/),
+    ).toBeVisible()
+    await expect(page.getByText(/Можно набрать баллы, отметив всё подряд/)).toBeVisible()
     await host('Сохранить шаблон')
     await host('Открыть регистрацию')
     await expect(button(page, 'Начать игру')).toBeVisible()
@@ -267,13 +274,46 @@ test('private team quiz, captain sheet, independent board, reveal and final', as
     await host('Показать таблицу')
     await expect(member.locator('.q-standing.winner')).toContainText('Легенды')
     await host('Следующий раунд')
+    const commaRule = 'Верная +3 · Лишняя −2 · Пропущенная −2'
+    const pricing = page.locator('.q-comma-scoring')
+    await expect(pricing).toBeVisible()
+    await expect(desktop.locator('.q-comma-scoring')).toBeVisible()
+    await expect(member.locator('.q-comma-scoring')).toHaveCount(0)
+    await expect(board.locator('.q-comma-scoring')).toHaveCount(0)
+    await pricing.getByLabel('За верную запятую').fill('4')
+    await expect(button(page, 'Открыть раунд')).toBeDisabled()
+    await host('Отменить правки')
+    await expect(pricing.getByLabel('За верную запятую')).toHaveValue('1')
+    await pricing.getByLabel('За верную запятую').fill('3')
+    await pricing.getByLabel('Штраф за лишнюю запятую').fill('2')
+    await pricing.getByLabel('Штраф за пропущенную запятую').fill('2')
+    await ok(page)
+    await host('Применить баллы')
+    await expect(member.locator('.q-task')).toContainText(commaRule)
+    await expect(board.locator('.q-task')).toContainText(commaRule)
+    await expect(desktop.locator('.q-comma-scoring').getByLabel('За верную запятую')).toHaveValue(
+      '3',
+    )
     await host('Открыть раунд')
+    await expect(pricing).toHaveCount(0)
     await expect(progress).toHaveAttribute('value', '0')
     await expect(panel.locator('dd')).toHaveText(['4 из 4', '0 из 1'])
     await expect(panel.getByText('Нет ответов')).toBeVisible()
-    await member.locator('.q-words button').first().click()
+    await expect(member.locator('.q-words button')).toHaveCount(3)
+    await expect(board.locator('.q-passage .q-slot')).toHaveCount(3)
+    await expect(page.locator('.q-passage .q-slot')).toHaveCount(3)
+    await expect(member.locator('.q-slot-word')).toHaveText(['Когда', 'свисток', 'поняли'])
+    await button(member, 'Место для запятой 1').click()
+    await button(member, 'Место для запятой 3').click()
+    await button(member, 'Место для запятой 3').click()
+    await button(member, 'Место для запятой 2').click()
+    await expect(member.locator('.q-words [aria-pressed="true"]')).toHaveCount(2)
+    await expect(second.locator('.q-words [aria-pressed="true"]:disabled')).toHaveCount(2)
     await expect(board.locator('.q-passage')).not.toContainText(',')
-    await expect(board.locator('.q-board-meta')).toContainText('Верная +1 · Лишняя −1')
+    await expect(board.locator('.q-board-meta')).toContainText(commaRule)
+    await expect(member.locator('.q-task .q-meta')).toContainText(commaRule)
+    await expect(page.locator('.q-task .q-meta')).toContainText(commaRule)
+    await ok(member)
     await saved()
     await page.locator('.q-task button').nth(1).click()
     await expect(board.locator('.q-prompt')).toHaveText('Соедините игровые роли с их задачами')
@@ -298,6 +338,7 @@ test('private team quiz, captain sheet, independent board, reveal and final', as
     await expect(button(member, 'Сдать бланк')).toBeEnabled()
     page.once('dialog', (d) => d.accept())
     await host('Закрыть раунд')
+    await expect(page.getByText(commaRule, { exact: true })).toBeVisible()
     await host('Начать разбор')
     await expect(member.getByText('Баллы за вопрос -1')).toBeVisible()
     await expect(board.locator('.q-solution .right')).toHaveCount(2)
@@ -351,6 +392,19 @@ test('desktop host can build, import and edit a quiz with a separate outline', a
   await page.getByRole('combobox', { name: 'Формат', exact: true }).selectOption('commas')
   await page.getByLabel('Текст вопроса').fill('Где нужны запятые?')
   await page.getByLabel(/Исходный текст с запятыми/).fill('Я знаю, что всё получится.')
+  await expect(
+    page.getByText(/Всего мест 4 · Верных 1 · Ложных 3 · За выбор всех −2/),
+  ).toBeVisible()
+  await page.getByLabel('Только отмеченные места для запятых').check()
+  await page.locator('.q-slot-editor').getByRole('button', { name: 'всё' }).click()
+  await expect(page.getByText(/За выбор всех 0/)).toBeVisible()
+  await expect(page.getByText(/Можно набрать баллы, отметив всё подряд/)).toHaveCount(0)
+  await expect(page.getByLabel('Штраф за пропущенную запятую')).toHaveValue('1')
+  await page.getByLabel('За верную запятую').fill('3')
+  await page.getByLabel('Штраф за лишнюю запятую').fill('2')
+  await page.getByLabel('Штраф за пропущенную запятую').fill('0')
+  await expect(page.getByText(/За выбор всех \+1/)).toBeVisible()
+  await expect(page.getByText(/Верная \+3 · Лишняя −2 · Пропущенная 0/)).toBeVisible()
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Скачать JSON' }).click()
   const file = await download
@@ -363,11 +417,31 @@ test('desktop host can build, import and edit a quiz with a separate outline', a
   await page
     .locator('.q-row')
     .filter({ hasText: 'Новая игра' })
+    .getByRole('button', { name: 'Просмотр', exact: true })
+    .click()
+  const preview = page.locator('.q-template-preview')
+  await expect(preview.getByText('Кто там?')).toBeVisible()
+  await expect(preview.locator('.q-solution')).toHaveCount(0)
+  await preview.getByRole('button', { name: 'Показать ответ' }).click()
+  await expect(preview.locator('.q-solution')).toContainText('Тест')
+  await preview.getByRole('button', { name: '2', exact: true }).click()
+  await expect(preview.locator('.q-solution')).toHaveCount(0)
+  await expect(preview.locator('.q-preview')).not.toContainText(',')
+  await expect(preview.getByText('Открыть регистрацию')).toHaveCount(0)
+  await preview.getByRole('button', { name: 'К шаблонам' }).click()
+  await page
+    .locator('.q-row')
+    .filter({ hasText: 'Новая игра' })
     .getByRole('button', { name: 'Изменить' })
     .click()
   await expect(page.getByLabel('Текст вопроса')).toHaveValue('Кто там?')
   await page.locator('.q-outline-questions button').last().click()
   await expect(page.getByLabel('Текст вопроса')).toHaveValue('Где нужны запятые?')
+  await expect(page.getByLabel('Только отмеченные места для запятых')).toBeChecked()
+  await expect(page.locator('.q-slot-editor [aria-pressed="true"]')).toHaveText('всё')
+  await expect(page.getByLabel('За верную запятую')).toHaveValue('3')
+  await expect(page.getByLabel('Штраф за лишнюю запятую')).toHaveValue('2')
+  await expect(page.getByLabel('Штраф за пропущенную запятую')).toHaveValue('0')
   await page.getByRole('button', { name: 'Сохранить шаблон' }).click()
   await page.getByRole('button', { name: 'Пример на 10 вопросов' }).click()
   await expect(page.locator('.q-outline-questions button')).toHaveCount(5)
@@ -376,6 +450,204 @@ test('desktop host can build, import and edit a quiz with a separate outline', a
   const form = await page.locator('.q-edit-body').boundingBox()
   expect(outline!.x + outline!.width).toBeLessThan(form!.x)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('timed comma round hides the key and carries negative scores through to the board', async ({
+  page,
+  request,
+}) => {
+  const owner = await (await request.post('/api/auth/demo/admin')).json()
+  const headers = { Authorization: 'Bearer ' + owner.token }
+  const question = {
+    kind: 'commas',
+    prompt: 'Запятые',
+    solution: ['Раз, два три, четыре пять.'],
+    points: 2,
+    penalty: 4,
+    missed_penalty: 0,
+  }
+  const template = await (
+    await request.post('/api/quiz/templates', {
+      headers,
+      data: {
+        title: 'Проверка правил',
+        rounds: [
+          { title: 'Суперигра', mode: 'round', total: 180, extra: 0, questions: [question] },
+        ],
+      },
+    })
+  ).json()
+  const { id } = await (
+    await request.post('/api/quiz/games', {
+      headers,
+      data: {
+        template_id: template.id,
+        version: template.version,
+        testing: true,
+      },
+    })
+  ).json()
+  const path = '/api/quiz/games/' + id
+  const control = async (action: string) => {
+    const { version } = await (await request.get(path, { headers })).json()
+    expect(
+      (await request.post(path + '/control', { headers, data: { version, action } })).ok(),
+    ).toBe(true)
+  }
+  try {
+    await request.post(path + '/teams', { headers, data: { action: 'create', name: 'Команда' } })
+    await control('next')
+    await page.addInitScript((token) => sessionStorage.setItem('fczhk-session', token), owner.token)
+    await page.goto('/?screen=quiz-host')
+    await expect(page.locator('.q-comma-scoring')).toContainText('За выбор всех −4')
+    for (const screen of ['quiz', 'quiz-board']) {
+      await page.setViewportSize(
+        screen === 'quiz' ? { width: 320, height: 740 } : { width: 1366, height: 768 },
+      )
+      await page.goto('/?screen=' + screen)
+      const intro = page.locator('.q-comma-intro')
+      await expect(intro.locator('.q-comma-time')).toHaveText('3 минуты')
+      await expect(intro.locator('dt')).toHaveText([
+        'Правильная запятая',
+        'Лишняя запятая',
+        'Пропущенная запятая',
+      ])
+      await expect(intro.locator('dd')).toHaveText(['+2 балла', '−4 балла', '0 баллов'])
+      await expect(intro).not.toContainText(
+        /Максимум|Минимум|Всего мест|Верных|Ложных|За выбор всех/,
+      )
+      await expect(page.locator('.q-words, .q-passage, .q-solution, .q-comma-scoring')).toHaveCount(
+        0,
+      )
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      )
+    }
+    await control('next')
+    const answer = await request.put(path + '/answer', {
+      headers,
+      data: { round: 0, question: 0, revision: 0, value: ['1', '2', '3', '4'] },
+    })
+    expect(answer.ok()).toBe(true)
+    await control('close')
+    await page.goto('/?screen=quiz-host')
+    const score = page.locator('input[name="score"]')
+    await expect(score).toHaveValue('-4')
+    expect(await score.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(true)
+    await control('next')
+    await page.goto('/?screen=quiz')
+    await expect(page.getByText('Баллы за вопрос -4')).toBeVisible()
+    await control('next')
+    await page.goto('/?screen=quiz-board')
+    await expect(page.locator('.q-standing.winner > *')).toHaveText(['1', 'Команда', '-4', '-4'])
+  } finally {
+    await control('cancel')
+  }
+})
+
+test('music folder imports both stages, board plays the active clip and the remote stays silent', async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  const owner = await (await request.post('/api/auth/demo/admin')).json()
+  const headers = { Authorization: 'Bearer ' + owner.token }
+  const dir = testInfo.outputPath('music')
+  mkdirSync(dir, { recursive: true })
+  const title = 'Музыка из папки'
+  const q = {
+    kind: 'parts',
+    prompt: 'Трек',
+    items: ['Исполнитель', 'Песня'],
+    solution: ['Группа', 'Солнце'],
+    part_aliases: [['Band'], ['Sun']],
+    media: [
+      { file: 'question.mp3', autoplay: true },
+      { file: 'answer.mp3', on_answer: true, autoplay: true },
+      { file: 'cover.png', on_answer: true },
+    ],
+  }
+  writeFileSync(
+    dir + '/quiz.json',
+    JSON.stringify({ title, rounds: [{ title, questions: [q], extra: 0 }] }),
+  )
+  // Silent MPEG-1 Layer III frames with zeroed side information.
+  const frame = Buffer.alloc(417)
+  frame.set([0xff, 0xfb, 0x90, 0x64])
+  for (const name of ['question', 'answer'])
+    writeFileSync(dir + '/' + name + '.mp3', Buffer.concat(Array(640).fill(frame)))
+  const uploads: string[] = []
+  page.on('request', (req) => {
+    if (req.url().endsWith('/quiz/media')) uploads.push(req.url())
+  })
+  await page.addInitScript((t) => sessionStorage.setItem('fczhk-session', t), owner.token)
+  await page.goto('/?screen=quiz-host')
+  await page.getByLabel('Импорт папки').setInputFiles(dir)
+  await expect(page.getByRole('alert')).toContainText('cover.png')
+  expect(uploads).toHaveLength(0)
+  const image = await page.evaluate(
+    () => document.createElement('canvas').toDataURL().split(',')[1],
+  )
+  writeFileSync(dir + '/cover.png', Buffer.from(image, 'base64'))
+  await page.getByLabel('Импорт папки').setInputFiles(dir)
+  await expect(page.getByLabel('Название квиза')).toHaveValue(title)
+  expect(uploads).toHaveLength(3)
+  await page.getByText('Допустимые варианты ответов').click()
+  await expect(page.getByLabel('Исполнитель', { exact: true })).toHaveValue('Band')
+  await page.getByLabel('Песня', { exact: true }).fill('Sun|Солнышко')
+  await expect(page.getByLabel('Отправлять аудио на устройства игроков').first()).not.toBeChecked()
+  await page.getByRole('button', { name: 'Сохранить шаблон' }).click()
+  await expect(page.locator('.q-row').filter({ hasText: title })).toBeVisible()
+  const templates = await (await request.get('/api/quiz/templates', { headers })).json()
+  const template = templates.find((t: { title: string }) => t.title === title)
+  const { definition } = await (
+    await request.get('/api/quiz/templates/' + template.id, { headers })
+  ).json()
+  const track = definition.rounds[0].questions[0]
+  expect(track.part_aliases[1]).toEqual(['Sun', 'Солнышко'])
+  const { id } = await (
+    await request.post('/api/quiz/games', {
+      headers,
+      data: { template_id: template.id, version: template.version, testing: true },
+    })
+  ).json()
+  const path = '/api/quiz/games/' + id
+  const control = async (action: string) => {
+    const { version } = await (await request.get(path, { headers })).json()
+    expect(
+      (await request.post(path + '/control', { headers, data: { version, action } })).ok(),
+    ).toBe(true)
+  }
+  const board = await browser.newPage({ viewport: { width: 1366, height: 768 } })
+  try {
+    await request.post(path + '/teams', { headers, data: { action: 'create', name: 'Тест' } })
+    await control('next')
+    await page.reload()
+    await autoEnterClub(board)
+    await board.addInitScript((t) => sessionStorage.setItem('fczhk-session', t), owner.token)
+    await board.goto('/?screen=quiz-board')
+    await board.locator('.q-board h1').click()
+    await control('next')
+    const sound = board.getByLabel('Аудио на общем экране')
+    await expect(sound).toHaveAttribute('src', new RegExp(track.media[0].id))
+    await expect(sound).toHaveJSProperty('paused', false)
+    await expect(sound).toHaveJSProperty('muted', false)
+    await expect(board.locator('.q-board-question img')).toHaveCount(0)
+    await expect(page.getByLabel('Аудио ведущего')).toHaveJSProperty('paused', true)
+    await page.getByRole('button', { name: 'Пауза аудио' }).click()
+    await expect(sound).toHaveJSProperty('paused', true)
+    await page.getByRole('button', { name: 'С начала' }).click()
+    await expect(sound).toHaveJSProperty('paused', false)
+    await control('next')
+    await expect(sound).toHaveCount(0)
+    await control('next')
+    await expect(board.locator('.q-album')).toContainText('Солнце')
+    await expect(sound).toHaveAttribute('src', new RegExp(track.media[1].id))
+    await expect(sound).toHaveJSProperty('paused', false)
+  } finally {
+    await board.close()
+    await control('cancel')
+  }
 })
 
 test('uploaded video follows host controls on TV, phones play opted-in clips on demand', async ({
@@ -461,6 +733,18 @@ test('uploaded video follows host controls on TV, phones play opted-in clips on 
     await expect(share).not.toBeChecked()
     await page.locator('.q-outline-questions button').last().click()
     await expect(share).toBeChecked()
+    await page.locator('.q-round-media summary').click()
+    for (const stage of ['Вступление', 'Завершение']) {
+      const clip = page.getByRole('region', { name: stage, exact: true })
+      await clip.locator('input[type=file]').setInputFiles({
+        name: 'stage.webm',
+        mimeType: 'video/webm',
+        buffer: Buffer.from(bytes),
+      })
+      await expect(clip.locator('video')).toHaveJSProperty('videoWidth', 480)
+      await expect(clip.getByLabel('Запускать автоматически на телевизоре')).toBeChecked()
+      await expect(clip.getByLabel('Отправлять на устройства игроков')).not.toBeChecked()
+    }
     await button('Сохранить шаблон').click()
     await page
       .locator('.q-row')
@@ -472,11 +756,17 @@ test('uploaded video follows host controls on TV, phones play opted-in clips on 
     await phone.getByLabel('Название команды').fill('Зрители')
     await phone.getByRole('button', { name: 'Создать команду' }).click()
     await expect(page.getByText('Зрители', { exact: true }).first()).toBeVisible()
-    await button('Начать игру').click()
-    await button('Открыть раунд').click()
     await login(board, owner.token, 'quiz-board')
+    await board.locator('.q-board h1').click()
+    await button('Начать игру').click()
     const tv = board.getByLabel('Видео на общем экране')
     const local = page.getByLabel('Видео ведущего')
+    await expect(board.locator('.q-phase')).toHaveText('Вступление')
+    await expect(tv).toHaveJSProperty('paused', false)
+    await expect(board.locator('.q-clock')).toHaveCount(0)
+    await expect(phone.getByText('Правила раунда')).toBeVisible()
+    await button('Открыть раунд').click()
+    await expect(board.locator('.q-round-screen')).toHaveCount(0)
     await expect(tv).toHaveJSProperty('videoWidth', 480)
     await expect(local).toHaveJSProperty('muted', true)
     await expect(phone.getByText('Какого цвета поле?')).toBeVisible()
@@ -554,6 +844,17 @@ test('uploaded video follows host controls on TV, phones play opted-in clips on 
     await phone.locator('.q-sheet button').nth(1).click()
     await expect(watch).toBeVisible()
     await expect(phone.locator('video')).toHaveCount(0)
+    await button('Дать время на проверку').click()
+    page.once('dialog', (d) => d.accept())
+    await button('Закрыть бланки').click()
+    await expect(board.locator('.q-phase')).toHaveText('Завершение')
+    await expect(tv).toHaveJSProperty('paused', false)
+    await expect(board.locator('.q-clock')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Проверка бланков' })).toBeVisible()
+    await expect(phone.locator('.q-solution')).toHaveCount(0)
+    await button('Начать разбор').click()
+    await expect(board.locator('.q-round-screen')).toHaveCount(0)
+    await expect(board.locator('.q-solution')).toContainText('Зелёного')
   } finally {
     const games = await (await request.get('/api/quiz/games', { headers })).json()
     const active = games.find(

@@ -2,17 +2,34 @@ import { useEffect, useRef, useState } from 'react'
 import { fetchJson as api, imageBlob, uploadMedia } from '../api'
 import { Button } from '../ui'
 import { VideoPlayer } from './video'
-import { kinds, modes, type Definition, type Editable, type Media, type Round } from './types'
+import { checkedFile, FolderImport } from './bundle'
+import {
+  commaRule,
+  kinds,
+  modes,
+  signed,
+  stakeRule,
+  type CommaRate,
+  type Definition,
+  type Editable,
+  type Media,
+  type Round,
+} from './types'
 
-const blank = (): Editable => ({
-  kind: 'text',
+const blank = (kind: Editable['kind'] = 'text'): Editable => ({
+  kind,
   prompt: '',
   solution: [],
+  part_aliases: undefined,
+  shuffle_options: undefined,
+  fixed_stakes: undefined,
   items: [],
   options: [],
   explanation: '',
   points: 1,
-  penalty: 0,
+  penalty: kind === 'commas' ? 1 : 0,
+  missed_penalty: kind === 'commas' ? 1 : undefined,
+  comma_slots: undefined,
   seconds: 0,
   media: [],
   all_or_nothing: false,
@@ -87,6 +104,151 @@ function Count({
   )
 }
 
+export function CommaFields({
+  rate,
+  update,
+}: {
+  rate: CommaRate
+  update: (patch: Partial<CommaRate>) => void
+}) {
+  return (
+    <>
+      <Count
+        label="За верную запятую"
+        value={rate.points}
+        min={1}
+        max={100}
+        onChange={(points) => update({ points })}
+      />
+      <Count
+        label="Штраф за лишнюю запятую"
+        value={rate.penalty}
+        max={100}
+        onChange={(penalty) => update({ penalty })}
+      />
+      <Count
+        label="Штраф за пропущенную запятую"
+        value={rate.missed_penalty ?? 0}
+        max={100}
+        onChange={(missed_penalty) => update({ missed_penalty })}
+      />
+    </>
+  )
+}
+
+export function CommaPreview({
+  rate,
+  count,
+  correct,
+}: {
+  rate: CommaRate
+  count: number
+  correct: number
+}) {
+  const falseSlots = count - correct
+  const maximum = correct * rate.points
+  const allScore = maximum - falseSlots * rate.penalty
+  return (
+    <small aria-live="polite">
+      Всего мест {count} · Верных {correct} · Ложных {falseSlots} · За выбор всех{' '}
+      <strong>{signed(allScore).replace('-', '−')}</strong> · Максимум <strong>{maximum}</strong>
+      {allScore > 0 && (
+        <span className="q-error">
+          {' '}
+          Можно набрать баллы, отметив всё подряд. Увеличьте штраф за лишнюю запятую или уменьшите
+          баллы за верную.
+        </span>
+      )}
+    </small>
+  )
+}
+
+function commaPositions(text: string) {
+  const words = text.match(/[^\s,]+(?:\s*,)?/g) ?? []
+  const correct = words.flatMap((word, i) => (word.endsWith(',') ? [i + 1] : []))
+  return { words, correct }
+}
+
+function CommaEditor({ q, update }: { q: Editable; update: (patch: Partial<Editable>) => void }) {
+  const text = q.solution[0] ?? ''
+  const { words, correct } = commaPositions(text)
+  const slots = q.comma_slots
+  const count = slots?.length ?? Math.max(0, words.length - 1)
+  function change(source: string) {
+    const next = commaPositions(source)
+    const extra = slots?.filter((n) => !correct.includes(n) && n < next.words.length)
+    update({
+      solution: [source],
+      comma_slots: extra
+        ? [...new Set([...next.correct, ...extra])].sort((a, b) => a - b)
+        : undefined,
+    })
+  }
+  return (
+    <>
+      <label>
+        Исходный текст с запятыми
+        <textarea
+          rows={5}
+          value={text}
+          required
+          maxLength={4000}
+          onChange={(e) => change(e.target.value)}
+        />
+      </label>
+      <label className="q-check">
+        <input
+          type="checkbox"
+          checked={!!slots}
+          onChange={(e) => update({ comma_slots: e.target.checked ? correct : undefined })}
+        />
+        Только отмеченные места для запятых
+      </label>
+      {slots ? (
+        <>
+          <small>
+            Нажмите на слово, чтобы добавить или убрать дополнительный пропуск. После правки текста
+            проверьте разметку.
+          </small>
+          <div className="q-preview q-slot-editor">
+            {words.map((word, i) => {
+              const n = i + 1
+              const selected = slots.includes(n)
+              return i === words.length - 1 || correct.includes(n) ? (
+                <span key={i}>{word} </span>
+              ) : (
+                <button
+                  type="button"
+                  key={i}
+                  aria-pressed={selected}
+                  onClick={() =>
+                    update({
+                      comma_slots: selected
+                        ? slots.filter((x) => x !== n)
+                        : [...slots, n].sort((a, b) => a - b),
+                    })
+                  }
+                >
+                  {word}
+                  {selected && <span className="q-slot" />}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      ) : (
+        <>
+          <small>Игроки смогут ставить запятые между любыми словами.</small>
+          <span className="q-preview">{text.replace(/,\s*/g, ' ')}</span>
+        </>
+      )}
+      {correct.length > 0 && !words.at(-1)?.endsWith(',') && (
+        <CommaPreview rate={q} count={count} correct={correct.length} />
+      )}
+    </>
+  )
+}
+
 function EditQuestion({
   q,
   update,
@@ -105,9 +267,7 @@ function EditQuestion({
     setLoading(true)
     fail('')
     try {
-      const max = file.type.startsWith('video/') ? 128 : 25
-      if (file.size > max * 1024 * 1024) throw Error('Размер файла превышает ' + max + ' МиБ')
-      const item = await uploadMedia('/quiz/media', file)
+      const item = await uploadMedia('/quiz/media', checkedFile(file))
       update({ media: [...q.media, item] })
     } catch (e) {
       fail((e as Error).message)
@@ -121,11 +281,35 @@ function EditQuestion({
       <textarea
         rows={3}
         value={q[field].join('\n')}
-        onChange={(e) => update({ [field]: e.target.value ? e.target.value.split('\n') : [] })}
+        onChange={(e) => {
+          const rows = e.target.value ? e.target.value.split('\n') : []
+          if (field === 'items' && q.part_aliases)
+            update({ items: rows, part_aliases: rows.map((_, i) => q.part_aliases?.[i] ?? []) })
+          else update({ [field]: rows })
+        }}
       />
     </label>
   )
   const paired = q.kind === 'pairs' || q.kind === 'parts'
+  function mediaOption(
+    index: number,
+    key: 'send_to_players' | 'autoplay' | 'on_answer',
+    label: string,
+  ) {
+    return (
+      <label className="q-check">
+        <input
+          type="checkbox"
+          checked={!!q.media[index][key]}
+          onChange={(e) => {
+            const checked = e.currentTarget.checked
+            update({ media: q.media.map((m, i) => (i === index ? { ...m, [key]: checked } : m)) })
+          }}
+        />
+        {label}
+      </label>
+    )
+  }
   return (
     <fieldset disabled={loading}>
       <label>
@@ -134,11 +318,10 @@ function EditQuestion({
           value={q.kind}
           onChange={(e) =>
             update({
-              ...blank(),
+              ...blank(e.target.value as Editable['kind']),
               prompt: q.prompt,
               media: q.media,
               explanation: q.explanation,
-              kind: e.target.value as Editable['kind'],
             })
           }
         >
@@ -173,18 +356,34 @@ function EditQuestion({
             : 'Варианты, по одному в строке',
           'options',
         )}
-      {q.kind === 'commas' ? (
-        <label>
-          Исходный текст с запятыми
-          <textarea
-            rows={5}
-            value={q.solution[0] || ''}
-            required
-            onChange={(e) => update({ solution: [e.target.value] })}
+      {(q.kind === 'single' || q.kind === 'multiple') && (
+        <label className="q-check">
+          <input
+            type="checkbox"
+            checked={q.shuffle_options !== false}
+            onChange={(e) => update({ shuffle_options: e.currentTarget.checked })}
           />
-          <small>Игроки увидят текст без запятых. Верная даёт +1, лишняя −1, пропущенная 0.</small>
-          <span className="q-preview">{q.solution[0]?.replace(/,\s*/g, ' ')}</span>
+          Перемешивать варианты при запуске игры
         </label>
+      )}
+      {q.kind === 'single' && (
+        <label className="q-check">
+          <input
+            type="checkbox"
+            checked={!!q.fixed_stakes}
+            onChange={(e) =>
+              update(
+                e.target.checked
+                  ? { fixed_stakes: true, points: 2, penalty: 0 }
+                  : { fixed_stakes: false },
+              )
+            }
+          />
+          Ставка 2 или 4 на ответ
+        </label>
+      )}
+      {q.kind === 'commas' ? (
+        <CommaEditor q={q} update={update} />
       ) : (
         lines(
           paired
@@ -198,6 +397,35 @@ function EditQuestion({
                   : 'Правильный ответ',
           'solution',
         )
+      )}
+      {q.kind === 'parts' && q.items.length > 0 && (
+        <details>
+          <summary>Допустимые варианты ответов</summary>
+          <small>Разделяйте варианты знаком |. На разборе покажем основной ответ.</small>
+          {q.items.map((item, i) => (
+            <label key={i}>
+              {item || 'Часть ' + (i + 1)}
+              <input
+                value={q.part_aliases?.[i]?.join('|') ?? ''}
+                onChange={(e) =>
+                  update({
+                    part_aliases: q.items.map((_, n) =>
+                      n === i ? e.target.value.split('|') : (q.part_aliases?.[n] ?? []),
+                    ),
+                  })
+                }
+                onBlur={() => {
+                  if (q.part_aliases)
+                    update({
+                      part_aliases: q.part_aliases.map((row) =>
+                        row.map((v) => v.trim()).filter(Boolean),
+                      ),
+                    })
+                }}
+              />
+            </label>
+          ))}
+        </details>
       )}
       <label>
         Пояснение для разбора
@@ -219,22 +447,34 @@ function EditQuestion({
         </label>
       )}
       <div className="q-grid">
-        {!['commas', 'wager'].includes(q.kind) && (
-          <>
-            <Count
-              label={paired && !q.all_or_nothing ? 'За каждую строку' : 'За верный ответ'}
-              value={q.points}
-              min={1}
-              max={100}
-              onChange={(points) => update({ points })}
-            />
-            <Count
-              label="Штраф за ошибку"
-              value={q.penalty}
-              max={100}
-              onChange={(penalty) => update({ penalty })}
-            />
-          </>
+        {q.kind === 'commas' ? (
+          <CommaFields rate={q} update={update} />
+        ) : q.fixed_stakes ? (
+          <Count
+            label="База за верный ответ"
+            value={q.points}
+            min={1}
+            max={100}
+            onChange={(points) => update({ points })}
+          />
+        ) : (
+          q.kind !== 'wager' && (
+            <>
+              <Count
+                label={paired && !q.all_or_nothing ? 'За каждую строку' : 'За верный ответ'}
+                value={q.points}
+                min={1}
+                max={100}
+                onChange={(points) => update({ points })}
+              />
+              <Count
+                label="Штраф за ошибку"
+                value={q.penalty}
+                max={100}
+                onChange={(penalty) => update({ penalty })}
+              />
+            </>
+          )
         )}
         {timed && (
           <Count
@@ -245,26 +485,20 @@ function EditQuestion({
           />
         )}
       </div>
+      {q.fixed_stakes && (
+        <small>{stakeRule(q)}. Пропуск даёт 0. Ставка доступна при любом счёте.</small>
+      )}
+      {q.kind === 'commas' && (
+        <small>{commaRule(q)}. Укажите 0, чтобы отключить соответствующий штраф.</small>
+      )}
       {q.media.map((m, index) => (
-        <div key={m.id}>
+        <div key={m.id} className="q-media-entry">
+          {mediaOption(index, 'on_answer', 'Показать только при разборе')}
           {m.mime.startsWith('video/') ? (
             <>
               <VideoPlayer media={m} />
-              <label className="q-check">
-                <input
-                  type="checkbox"
-                  checked={m.send_to_players === true}
-                  onChange={(e) => {
-                    const checked = e.currentTarget.checked
-                    update({
-                      media: q.media.map((item, i) =>
-                        i === index ? { ...item, send_to_players: checked } : item,
-                      ),
-                    })
-                  }}
-                />
-                Отправлять видео на устройства игроков
-              </label>
+              {mediaOption(index, 'autoplay', 'Запускать автоматически на телевизоре')}
+              {mediaOption(index, 'send_to_players', 'Отправлять видео на устройства игроков')}
               <small>
                 {m.send_to_players
                   ? 'Игроки смогут запустить видео сами. При первом запуске звук выключен.'
@@ -273,6 +507,12 @@ function EditQuestion({
             </>
           ) : (
             <Attachment media={m} />
+          )}
+          {m.mime.startsWith('audio/') && (
+            <>
+              {mediaOption(index, 'autoplay', 'Запускать автоматически на телевизоре')}
+              {mediaOption(index, 'send_to_players', 'Отправлять аудио на устройства игроков')}
+            </>
           )}
           <Button
             className="ghost"
@@ -289,7 +529,7 @@ function EditQuestion({
             <input
               hidden
               type="file"
-              accept="image/jpeg,image/png,image/webp,audio/mpeg,audio/ogg,audio/mp4,video/mp4,video/webm"
+              accept="image/jpeg,image/png,image/webp,audio/mpeg,audio/ogg,audio/mp4,audio/x-m4a,.m4a,video/mp4,video/webm"
               onChange={(e) => {
                 const f = e.target.files?.[0]
                 if (f) void attach(f)
@@ -303,6 +543,82 @@ function EditQuestion({
       {loading && <p role="status">Загружаем файл…</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset>
+  )
+}
+
+function RoundVideo({
+  label,
+  clip,
+  update,
+  wait,
+}: {
+  label: string
+  clip?: Media
+  update: (clip?: Media) => void
+  wait: (busy: boolean) => void
+}) {
+  const [error, fail] = useState('')
+  const [loading, setLoading] = useState(false)
+  async function attach(file: File) {
+    wait(true)
+    setLoading(true)
+    fail('')
+    try {
+      const video = checkedFile(file)
+      if (!video.type.startsWith('video/')) throw Error('Выберите видео MP4 или WebM')
+      const uploaded = await uploadMedia('/quiz/media', video)
+      update({ ...uploaded, autoplay: true })
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      wait(false)
+      setLoading(false)
+    }
+  }
+  return (
+    <section className="q-round-clip" aria-label={label}>
+      <strong>{label}</strong>
+      {clip ? (
+        <>
+          <VideoPlayer key={clip.id} media={clip} />
+          <label className="q-check">
+            <input
+              type="checkbox"
+              checked={!!clip.autoplay}
+              onChange={(e) => update({ ...clip, autoplay: e.target.checked })}
+            />
+            Запускать автоматически на телевизоре
+          </label>
+          <label className="q-check">
+            <input
+              type="checkbox"
+              checked={!!clip.send_to_players}
+              onChange={(e) => update({ ...clip, send_to_players: e.target.checked })}
+            />
+            Отправлять на устройства игроков
+          </label>
+          <Button className="ghost compact" onClick={() => update()}>
+            Убрать видео
+          </Button>
+        </>
+      ) : (
+        <label className="button secondary compact">
+          {loading ? 'Загружаем видео…' : 'Выбрать видео'}
+          <input
+            type="file"
+            hidden
+            accept=".mp4,.webm"
+            aria-label={label}
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (file) void attach(file)
+            }}
+          />
+        </label>
+      )}
+      {error && <small role="alert">{error}</small>}
+    </section>
   )
 }
 
@@ -473,6 +789,17 @@ function Editor({
           >
             + Раунд
           </Button>
+          <FolderImport
+            busy={busy || uploading}
+            setBusy={fileBusy}
+            append
+            onLoad={(d) => {
+              set({ ...def, rounds: [...def.rounds, ...d.rounds] })
+              round(def.rounds.length)
+              question(0)
+              window.scrollTo(0, 0)
+            }}
+          />
           <small>В JSON входят ответы. Медиафайлы остаются на сервере.</small>
         </aside>
         <section className="q-edit-body">
@@ -512,6 +839,30 @@ function Editor({
                 onChange={(e) => update({ rules: e.target.value })}
               />
             </label>
+            <details className="q-round-media">
+              <summary>
+                Вступление и завершение{' '}
+                <small>Видео {Number(!!r.intro_video) + Number(!!r.outro_video)} из 2</small>
+              </summary>
+              <p>
+                Вступление показывается до первого вопроса, завершение — после закрытия бланков.
+                Ведущий открывает вопросы и разбор вручную. MP4 или WebM до 128 МиБ.
+              </p>
+              <div className="q-round-clips">
+                <RoundVideo
+                  label="Вступление"
+                  clip={r.intro_video}
+                  wait={fileBusy}
+                  update={(intro_video) => update({ intro_video })}
+                />
+                <RoundVideo
+                  label="Завершение"
+                  clip={r.outro_video}
+                  wait={fileBusy}
+                  update={(outro_video) => update({ outro_video })}
+                />
+              </div>
+            </details>
             <div className="q-grid">
               {timed && (
                 <Count
@@ -541,12 +892,14 @@ function Editor({
               <summary>Таймеры ведущего</summary>
               <p>Переходы между этапами ручные. Ноль отключает отсчёт.</p>
               <div className="q-grid">
-                <Count
-                  label="Правила, сек"
-                  max={3600}
-                  value={r.intro_seconds}
-                  onChange={(intro_seconds) => update({ intro_seconds })}
-                />
+                {!r.intro_video && (
+                  <Count
+                    label="Правила, сек"
+                    max={3600}
+                    value={r.intro_seconds}
+                    onChange={(intro_seconds) => update({ intro_seconds })}
+                  />
+                )}
                 <Count
                   label="Разбор ответа, сек"
                   max={3600}
@@ -629,6 +982,119 @@ function Editor({
   )
 }
 
+function TemplatePreview({ definition, close }: { definition: Definition; close: () => void }) {
+  const [ri, setRound] = useState(0)
+  const [qi, setQuestion] = useState(0)
+  const [reveal, setReveal] = useState(false)
+  const round = definition.rounds[ri]
+  const q = round.questions[qi]
+  const last = round.questions.length - 1
+  const clip = qi < 0 ? round.intro_video : qi > last ? round.outro_video : null
+  function show(index: number) {
+    setQuestion(index)
+    setReveal(false)
+  }
+  const answerFiles = reveal && q?.media.some((m) => m.on_answer)
+  const options =
+    q && (q.kind === 'order' || q.kind === 'pairs')
+      ? [...q.solution, ...q.options].sort((a, b) => a.localeCompare(b, 'ru'))
+      : q?.options
+  return (
+    <article className="q-template-preview">
+      <div className="q-row">
+        <h2>{definition.title}</h2>
+        <Button className="secondary" onClick={close}>
+          К шаблонам
+        </Button>
+      </div>
+      <small>Просмотр ведущего · Игра не запущена</small>
+      <label>
+        Раунд
+        <select
+          value={ri}
+          onChange={(e) => {
+            setRound(Number(e.target.value))
+            show(0)
+          }}
+        >
+          {definition.rounds.map((r, i) => (
+            <option value={i} key={i}>
+              {i + 1}. {r.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      {round.rules && <p>{round.rules}</p>}
+      <div className="q-actions q-sheet">
+        {round.intro_video && (
+          <button className="q-pick" aria-pressed={qi < 0} onClick={() => show(-1)}>
+            Вступление
+          </button>
+        )}
+        {round.questions.map((_, i) => (
+          <button className="q-pick" aria-pressed={qi === i} key={i} onClick={() => show(i)}>
+            {i + 1}
+          </button>
+        ))}
+        {round.outro_video && (
+          <button className="q-pick" aria-pressed={qi > last} onClick={() => show(last + 1)}>
+            Завершение
+          </button>
+        )}
+      </div>
+      {clip ? (
+        <VideoPlayer key={clip.id} media={clip} />
+      ) : (
+        <section className="q-task" key={ri + '-' + qi}>
+          <div className="q-row">
+            <div className="q-meta">
+              Вопрос {qi + 1} из {last + 1} · {kinds[q.kind]}
+            </div>
+            <Button className="secondary" onClick={() => setReveal(!reveal)}>
+              {reveal ? 'Скрыть ответ' : 'Показать ответ'}
+            </Button>
+          </div>
+          <h2 className="q-prompt">{q.prompt}</h2>
+          {q.media
+            .filter((m) => !!m.on_answer === answerFiles)
+            .map((m, i) =>
+              m.mime.startsWith('image/') ? (
+                <Attachment key={m.id + '-' + i} media={m} />
+              ) : (
+                <VideoPlayer key={m.id + '-' + i} media={m} />
+              ),
+            )}
+          {!reveal && q.kind === 'commas' && (
+            <p className="q-preview">
+              {commaPositions(q.solution[0])
+                .words.map(
+                  (word, i) =>
+                    word.replace(/,$/, '') + (q.comma_slots?.includes(i + 1) ? ' ▢' : ''),
+                )
+                .join(' ')}
+            </p>
+          )}
+          {!reveal && !!q.items.length && <p>{q.items.join(' · ')}</p>}
+          {!reveal && !!options.length && <p>{options.join(' · ')}</p>}
+          {reveal && (
+            <div className="q-solution">
+              <strong>Правильный ответ</strong>
+              <p>
+                {q.items.length
+                  ? q.items.map((item, i) => item + ' — ' + q.solution[i]).join('\n')
+                  : ['text', 'wager'].includes(q.kind)
+                    ? q.solution[0]
+                    : q.solution.join(q.kind === 'order' ? ' → ' : ' · ')}
+              </p>
+              {q.explanation && <p>{q.explanation}</p>}
+            </div>
+          )}
+        </section>
+      )}
+    </article>
+  )
+}
+
 export function Library({
   canOpen,
   mode,
@@ -641,6 +1107,7 @@ export function Library({
   opened: () => void
 }) {
   const [list, set] = useState<Template[]>([])
+  const [preview, show] = useState<Definition | null>(null)
   const [draft, edit] = useState<Draft | null>(null)
   const [busy, wait] = useState(false),
     [error, fail] = useState('')
@@ -675,7 +1142,15 @@ export function Library({
   }
   return (
     <section className="q-library">
-      {draft ? (
+      {preview ? (
+        <TemplatePreview
+          definition={preview}
+          close={() => {
+            show(null)
+            window.scrollTo(0, 0)
+          }}
+        />
+      ) : draft ? (
         <Editor
           draft={draft}
           busy={busy}
@@ -730,6 +1205,11 @@ export function Library({
                 }}
               />
             </label>
+            <FolderImport
+              busy={busy}
+              setBusy={wait}
+              onLoad={(definition) => edit({ definition })}
+            />
           </div>
           {canOpen && mode === 'public' && tester && (
             <label className="q-check">
@@ -751,6 +1231,19 @@ export function Library({
                 </small>
               </div>
               <div className="q-actions">
+                <Button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      const saved = await api<Draft>('/quiz/templates/' + t.id)
+                      show(saved.definition)
+                      window.scrollTo(0, 0)
+                    })
+                  }
+                >
+                  Просмотр
+                </Button>
                 <Button
                   className="secondary"
                   disabled={busy}
