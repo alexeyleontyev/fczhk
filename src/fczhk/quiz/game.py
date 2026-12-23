@@ -12,7 +12,15 @@ from ..models import Player, QuizGame, QuizTeam
 from ..schemas import Payload, Version
 from ..services import DomainError, audit
 from .access import access
-from .questions import grade, number, public_question, validate_answer
+from .questions import (
+    Penalty,
+    Reward,
+    grade,
+    number,
+    public_question,
+    validate_answer,
+    visible_media,
+)
 
 
 class TeamEdit(Payload):
@@ -27,6 +35,17 @@ class Control(Version):
     question: int = Field(default=0, ge=0)
     seconds: int = Field(default=0, ge=-14400, le=14400)
     timer: Literal["deadline", "limit"] = "deadline"
+
+
+class CommaRate(Payload):
+    question: int = Field(ge=0, le=49, strict=True)
+    points: Reward
+    penalty: Penalty
+    missed_penalty: Penalty
+
+
+class CommaScoring(Version):
+    rates: list[CommaRate] = Field(min_length=1, max_length=50)
 
 
 class VideoCommand(Version):
@@ -195,9 +214,12 @@ class Run:
             if (old["value"], old["stake"]) == (body.value, body.stake):
                 return old
             conflict("Бланк уже изменён. Проверьте сохранённый ответ.")
-        available = max(
-            0, total(team, self.s["round"]) - sum(a["stake"] for i, a in sheet.items() if i != key)
+        reserved = sum(
+            a["stake"]
+            for i, a in sheet.items()
+            if i != key and self.questions[int(i)]["kind"] == "wager"
         )
+        available = max(0, total(team, self.s["round"]) - reserved)
         if any(len(x) > 500 for x in body.value):
             raise DomainError("Ответ слишком длинный")
         validate_answer(self.questions[body.question], body.value, body.stake, available)
@@ -208,9 +230,17 @@ class Run:
         self.s.pop("video", None)
         self.s.update(phase=phase, deadline=None, limit=None, paused_at=None)
         self.s.update(updates)
+        clip = self.round_video()
+        if clip and clip.get("autoplay"):
+            self.playback(clip["id"])
+        elif phase in ("play", "reveal"):
+            for media in self.presented_media():
+                if media.get("autoplay") and bool(media.get("on_answer")) == (phase == "reveal"):
+                    self.playback(media["id"])
+                    break
         # Rules, discussion and intermission timers cue the host, never reveal content.
         advisory = {"intro": "intro_seconds", "reveal": "reveal_seconds", "table": "break_seconds"}
-        if phase in advisory and (seconds := self.current.get(advisory[phase])):
+        if not clip and phase in advisory and (seconds := self.current.get(advisory[phase])):
             self.s["deadline"] = self.at + seconds
         flag_modified(self.game, "state")
         self.game.version += 1
@@ -251,7 +281,8 @@ class Run:
                 closest = min(distances, default=None)
             for team in self.teams:
                 entry = self.edit_sheet(team).setdefault(key, empty())
-                entry["score"] = grade(q, entry, closest)
+                # Ending a round early must not penalize questions nobody could answer.
+                entry["score"] = grade(q, entry, closest) if i <= self.s["index"] else 0
         self.change("review", index=len(self.questions) - 1)
 
     def tick(self):
@@ -357,24 +388,62 @@ class Run:
             command=cmd.model_dump(),
         )
 
+    def set_comma_scoring(self, cmd: CommaScoring):
+        self.rights.require_host()
+        if self.game.version != cmd.version or self.s["phase"] != "intro":
+            conflict("Баллы можно менять только до открытия текущего раунда. Обновите пульт.")
+        expected = [i for i, q in enumerate(self.questions) if q["kind"] == "commas"]
+        if sorted(rate.question for rate in cmd.rates) != expected:
+            raise DomainError("Проверьте список заданий с запятыми")
+        for rate in cmd.rates:
+            self.questions[rate.question].update(rate.model_dump(exclude={"question"}))
+        flag_modified(self.game, "snapshot")
+        self.game.version += 1
+        audit(
+            self.db,
+            self.rights.player.id,
+            "quiz.comma_scoring",
+            game=self.game.id,
+            round=self.s["round"],
+            rates=[rate.model_dump() for rate in cmd.rates],
+        )
+
+    def round_video(self):
+        # Closing the sheets and starting the outro is one transition. The host can
+        # grade immediately, while only a manual next action publishes the first answer.
+        key = {"intro": "intro_video", "review": "outro_video"}.get(self.s["phase"])
+        return self.current.get(key) if key else None
+
+    def presented_media(self):
+        if self.s["phase"] in ("intro", "review"):
+            clip = self.round_video()
+            return [clip] if clip else []
+        reveal = self.s["phase"] == "reveal"
+        index = self.s["index"] if reveal else self.s["presented"]
+        return visible_media(self.questions[index], presentation=True, player=False, reveal=reveal)
+
+    def playback(self, media_id, playing=True, position=0):
+        # Allow one polling interval (1.2 s) for the board to receive the command.
+        self.s["video"] = dict(
+            media_id=media_id,
+            playing=playing,
+            position=position,
+            at=self.at + (1.5 if playing else 0),
+        )
+
     def video(self, cmd: VideoCommand):
         self.rights.require_host()
         s = self.s
-        if self.game.version != cmd.version or s["phase"] not in ("play", "extra", "reveal"):
-            conflict()
-        index = s["index"] if s["phase"] == "reveal" else s["presented"]
-        if not any(
-            m["id"] == cmd.media_id and m["mime"].startswith("video/")
-            for m in self.questions[index]["media"]
+        if self.game.version != cmd.version or (
+            s["phase"] not in ("play", "extra", "reveal") and not self.round_video()
         ):
-            raise DomainError("Видео не относится к текущему вопросу", 404)
-        # Give the board one polling interval (1.2 s) to receive play before frame zero.
-        s["video"] = dict(
-            media_id=cmd.media_id,
-            playing=cmd.playing,
-            position=cmd.position,
-            at=self.at + (1.5 if cmd.playing else 0),
-        )
+            conflict()
+        if not any(
+            m["id"] == cmd.media_id and m["mime"].startswith(("video/", "audio/"))
+            for m in self.presented_media()
+        ):
+            raise DomainError("Файл недоступен на текущем экране", 404)
+        self.playback(cmd.media_id, cmd.playing, cmd.position)
         self.game.version += 1
         flag_modified(self.game, "state")
 
@@ -413,12 +482,23 @@ class Run:
             return self.questions[: self.s["index"] + 1]
         return self.questions
 
+    def revealed(self, index, *, host=False):
+        phase = self.s["phase"]
+        return (
+            phase in ("table", "finished")
+            or (host and phase in ("review", "reveal"))
+            or (phase == "reveal" and index <= self.s["index"])
+        )
+
     def view(self, display):
         s = self.s
         host = display == "host"
         if host:
             self.rights.require_host()
         video = host or (display == "board" and self.rights.host)
+        clip = self.round_video()
+        if clip and not (video or (display == "player" and clip.get("send_to_players") is True)):
+            clip = None
         own = self.team_of(self.rights.player.id) if display == "player" else None
         phase = s["phase"]
         reveal = phase == "reveal"
@@ -453,6 +533,24 @@ class Run:
             t["place"] = (
                 i + 1 if not i or teams[i - 1]["score"] != t["score"] else teams[i - 1]["place"]
             )
+        # Publish only the rates during the intro. Counts for the preview are host-only.
+        rates = []
+        if phase == "intro":
+            for i, q in enumerate(self.questions):
+                if q["kind"] != "commas":
+                    continue
+                rate = dict(
+                    question=i,
+                    points=q["points"],
+                    penalty=q["penalty"],
+                    missed_penalty=q.get("missed_penalty", 0),
+                )
+                if host:
+                    rate.update(
+                        correct=len(q["solution"]),
+                        slots=len(q["comma_slots"]) if "comma_slots" in q else len(q["words"]) - 1,
+                    )
+                rates.append(rate)
         return dict(
             id=self.game.id,
             title=self.game.title,
@@ -460,6 +558,7 @@ class Run:
             individual=self.game.snapshot["individual"],
             version=self.game.version,
             server_time=self.at,
+            **({"round_video": clip} if clip else {}),
             **{k: v for k, v in s.items() if video or k != "video"},
             teams=teams,
             rounds=len(self.rounds),
@@ -469,12 +568,16 @@ class Run:
             auto=self.current["auto"],
             extra=self.current["extra"],
             seconds=self.current["seconds"],
+            variable_seconds=any(
+                q.get("seconds") and q["seconds"] != self.current["seconds"] for q in self.questions
+            ),
             total=self.current["total"],
             count=len(self.questions),
+            comma_scoring=rates,
             questions=[
                 public_question(
                     q,
-                    complete or (host and graded) or (reveal and i <= s["index"]),
+                    self.revealed(i, host=host),
                     presentation=video,
                     player=display == "player",
                 )

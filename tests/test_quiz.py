@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from fczhk import db
 from fczhk.auth import create_session
-from fczhk.models import Player
+from fczhk.models import Player, QuizTemplate
 from fczhk.quiz.questions import Definition, grade, prepare
 from fczhk.routes import quiz
 
@@ -175,7 +175,7 @@ def test_team_blanks_review_and_immutable_game(env, call):
     assert "score" not in call("GET", url, role="player")["teams"][0]["sheet"]["0"]
     host = call("GET", url + "?display=host")
     assert host["teams"][0]["sheet"]["0"]["score"] == 1
-    assert host["teams"][0]["sheet"]["1"]["score"] == -3
+    assert host["teams"][0]["sheet"]["1"]["score"] == -4
     mark = dict(question=0, team_ids=[1], score=2, version=review["version"])
     call("POST", url + "/score", mark)
     call("POST", url + "/score", mark, expected=409)
@@ -183,10 +183,301 @@ def test_team_blanks_review_and_immutable_game(env, call):
     assert revealed["questions"][0]["solution"] == ["Ёлка"]
     assert "solution" not in revealed["questions"][1]
     control(call, url)
-    assert control(call, url)["teams"][1]["score"] == -1
+    assert control(call, url)["teams"][1]["score"] == -2
     assert control(call, url)["phase"] == "finished"
     assert not call("GET", "/quiz/games")[0]["active"]
     call("POST", url + "/control", dict(action="cancel", version=1), expected=409)
+
+
+def test_fixed_prediction_buttons_preserve_order_and_grading(monkeypatch):
+    prediction = dict(kind="single", prompt="Будет гол?", options=["Гол", "Нет гола"], points=2)
+    questions = [
+        dict(prediction, shuffle_options=False, solution=[result])
+        for result in prediction["options"]
+    ]
+    questions.append(dict(prediction, solution=["Гол"]))
+    data = Definition.model_validate(
+        dict(title="Квиз", rounds=[dict(title="Моменты", questions=questions)])
+    ).model_dump()
+    monkeypatch.setattr(
+        "fczhk.quiz.questions.SystemRandom.shuffle", lambda self, values: values.reverse()
+    )
+    goal, miss, default = prepare(data)["rounds"][0]["questions"]
+    assert goal["options"] == miss["options"] == ["Гол", "Нет гола"]
+    assert default["options"] == ["Нет гола", "Гол"]
+    assert grade(goal, {"value": ["Гол"]}) == 2
+    assert grade(miss, {"value": ["Гол"]}) == 0
+    assert grade(miss, {"value": ["Нет гола"]}) == 2
+
+
+def test_comma_scoring_defaults_and_custom_costs(call):
+    question = dict(kind="commas", prompt="Запятые", solution=["Я знал, что мы победим, но ждал."])
+    template = dict(title="Квиз", rounds=[dict(title="Раунд", questions=[question])])
+
+    def validated():
+        return prepare(call("POST", "/quiz/validate", template))["rounds"][0]["questions"][0]
+
+    q = validated()
+    assert q["points"] == q["penalty"] == q["missed_penalty"] == 1
+    assert grade(q, {"value": ["2", "5"]}) == 2
+    assert grade(q, {"value": ["2"]}) == 0
+    assert grade(q, {"value": ["1"]}) == -3
+    assert grade(q, {"value": []}) == -2
+
+    question.update(points=3, penalty=2, missed_penalty=4)
+    q = validated()
+    assert grade(q, {"value": ["2", "3"]}) == -3
+    assert grade(q, {"value": []}) == -8
+    question.update(penalty=0)
+    assert grade(validated(), {"value": ["2", "3"]}) == -1
+    question.update(penalty=2, missed_penalty=0)
+    assert grade(validated(), {"value": ["2", "3"]}) == 1
+    assert grade(validated(), {"value": []}) == 0
+    for invalid in (-1, 101, 0.5, True, "1"):
+        question["missed_penalty"] = invalid
+        call("POST", "/quiz/validate", template, expected=422)
+    question.update(kind="text", missed_penalty=1)
+    call("POST", "/quiz/validate", template, expected=422)
+
+
+def test_comma_slots_restrict_answers_and_keep_the_key_private(call):
+    question = dict(kind="commas", prompt="Запятые", solution=["Я знал, что мы победим, но ждал."])
+    template = dict(title="Квиз", rounds=[dict(title="Раунд", mode="manual", questions=[question])])
+    for slots in ([], [2], [2, 5, 5], [0, 2, 5], [2, 5, 7], [2, 5, True], [2, 5, "6"]):
+        question["comma_slots"] = slots
+        call("POST", "/quiz/validate", template, expected=422)
+    question.update(kind="text", comma_slots=[2, 5])
+    call("POST", "/quiz/validate", template, expected=422)
+    question.update(kind="commas", comma_slots=[5, 2, 6, 1])
+    url = start(call, template)
+    call("POST", url + "/teams", dict(action="create", name="Команда"))
+    control(call, url)
+    play = control(call, url)
+    q = play["questions"][0]
+    assert q["comma_slots"] == [1, 2, 5, 6]
+    assert "solution" not in q and "," not in " ".join(q["words"])
+    assert call("GET", url + "?display=board")["questions"][0] == q
+    body = dict(round=0, question=0, revision=0)
+    for value in (["3"], ["1", "4"], ["5", "5"]):
+        call("PUT", url + "/answer", dict(**body, value=value), expected=400)
+    call("PUT", url + "/answer", dict(**body, value=["2", "6"]))
+    review = control(call, url, "close")
+    assert "solution" not in review["questions"][0]
+    reveal = control(call, url)
+    assert reveal["questions"][0]["solution"] == ["2", "5"]
+    assert reveal["teams"][0]["sheet"]["0"]["score"] == -1
+    assert control(call, url)["teams"][0]["round_score"] == -1
+
+
+def test_missed_commas_only_penalize_opened_questions(call):
+    question = dict(kind="commas", prompt="Текст", solution=["Раз, два, три."], missed_penalty=3)
+    definition = dict(
+        title="Квиз",
+        rounds=[dict(title="Раунд", mode="manual", questions=[question, question])],
+    )
+    url = start(call, definition)
+    call("POST", url + "/teams", dict(action="create", name="Команда"))
+    control(call, url)
+    play = control(call, url)
+    assert len(play["questions"]) == 1
+    assert play["questions"][0]["missed_penalty"] == 3
+    assert "solution" not in play["questions"][0]
+    review = control(call, url, "close")
+    assert "score" not in review["teams"][0]["sheet"]["0"]
+    sheet = call("GET", url + "?display=host")["teams"][0]["sheet"]
+    assert sheet["0"]["score"] == -6
+    assert sheet["1"]["score"] == 0
+    assert control(call, url)["teams"][0]["sheet"]["0"]["score"] == -6
+    control(call, url)
+    assert control(call, url)["teams"][0]["score"] == -6
+
+
+def test_host_edits_comma_rates_only_during_intro_without_leaking_keys(env, call):
+    player = env[4]["player"]
+    permissions(call, mode="public", hosts=[player])
+    question = dict(
+        kind="commas",
+        prompt="Секрет",
+        solution=["Мы знаем, что можем, и верим."],
+        comma_slots=[1, 2, 4, 5],
+    )
+    template = dict(title="Квиз", rounds=[dict(title="Суперигра", questions=[question])])
+    url = start(call, template, testing=False)
+    path = url + "/comma-scoring"
+    call("POST", url + "/teams", dict(action="create", name="Команда"))
+    lobby = call("GET", url)
+    rate = dict(question=0, points=4, penalty=2, missed_penalty=1)
+    update = dict(version=lobby["version"], rates=[rate])
+    call("PUT", path, update, expected=409)
+    intro = control(call, url)
+    assert not intro["questions"]
+    assert intro["comma_scoring"] == [dict(question=0, points=1, penalty=1, missed_penalty=1)]
+    update["version"] = intro["version"]
+    for invalid in [
+        dict(points=0),
+        dict(points=True),
+        dict(penalty=-1),
+        dict(missed_penalty=101),
+        dict(penalty=0.5),
+        dict(solution=[]),
+    ]:
+        call("PUT", path, {**update, "rates": [{**rate, **invalid}]}, expected=422)
+    for rates in [[rate, rate], [dict(rate, question=1)]]:
+        call("PUT", path, {**update, "rates": rates}, expected=400)
+    permissions(call, mode="public")
+    call("PUT", path, update, "player", 403)
+    permissions(call, mode="public", hosts=[player])
+    call("PUT", path, update, "player")
+    call("PUT", path, update, expected=409)
+    host = call("GET", url + "?display=host", role="player")
+    assert host["comma_scoring"] == [dict(rate, correct=2, slots=4)]
+    for display in ("board", "player"):
+        view = call("GET", url + "?display=" + display)
+        assert view["comma_scoring"] == [rate]
+        assert not view["questions"] and "Секрет" not in str(view) and "solution" not in str(view)
+    play = control(call, url)
+    assert play["questions"][0]["points"] == 4 and not play["comma_scoring"]
+    call("PUT", path, {**update, "version": play["version"]}, expected=409)
+    call("PUT", url + "/answer", dict(round=0, question=0, value=["1", "2"], revision=0))
+    control(call, url, "close")
+    assert control(call, url)["teams"][0]["sheet"]["0"]["score"] == 1
+    assert control(call, url)["teams"][0]["round_score"] == 1
+    control(call, url)
+    original = call("GET", "/quiz/templates/1")["definition"]["rounds"][0]["questions"][0]
+    assert original["points"] == original["penalty"] == original["missed_penalty"] == 1
+
+
+def test_timed_commas_reveal_only_rates_and_close_at_three_minutes(call, monkeypatch):
+    stamp = db.now()
+    monkeypatch.setattr(db, "now", lambda: stamp)
+    permissions(call, mode="public")
+    question = dict(
+        kind="commas",
+        prompt="Расставьте запятые",
+        solution=["Один, два три, четыре, пять шесть."],
+        points=2,
+        penalty=4,
+        missed_penalty=0,
+        comma_slots=[1, 2, 3, 4, 5],
+    )
+    definition = dict(
+        title="Квиз",
+        rounds=[dict(title="Суперигра", questions=[question], mode="round", total=180, extra=0)],
+    )
+    url = start(call, definition)
+    call("POST", url + "/teams", dict(action="create", name="Первая"))
+    call("POST", url + "/teams", dict(action="create", name="Вторая"), "player")
+    control(call, url)
+    for display in ("player", "board"):
+        intro = call("GET", url + "?display=" + display, role="player")
+        assert intro["comma_scoring"] == [dict(question=0, points=2, penalty=4, missed_penalty=0)]
+        assert not intro["questions"] and intro["limit"] is None
+    stamp += timedelta(seconds=12)
+    play = control(call, url)
+    assert play["limit"] == stamp.timestamp() + 180 and play["deadline"] is None
+    stamp += timedelta(seconds=179)
+    body = dict(round=0, question=0, revision=0)
+    call("PUT", url + "/answer", dict(body, value=["1", "3", "4"]))
+    call("PUT", url + "/answer", dict(body, value=["1", "2", "3", "4", "5"]), "player")
+    stamp += timedelta(seconds=1)
+    review = call("GET", url, role="player")
+    assert review["phase"] == "review" and "solution" not in review["questions"][0]
+    call("PUT", url + "/answer", dict(body, value=[]), "player", 409)
+    control(call, url)
+    table = control(call, url)["teams"]
+    assert [(t["round_score"], t["score"]) for t in table] == [(6, 6), (-2, -2)]
+    assert control(call, url)["teams"][1]["score"] == -2
+
+
+def test_negative_comma_score_reduces_total_and_next_wager(call):
+    quiz = dict(
+        title="Квиз",
+        rounds=[
+            dict(title="Разминка", questions=[dict(prompt="Ответ", solution=["да"], points=5)]),
+            dict(
+                title="Суперигра",
+                questions=[
+                    dict(
+                        kind="commas",
+                        prompt="Запятые",
+                        solution=["Раз, два три, четыре пять."],
+                        penalty=2,
+                    )
+                ],
+            ),
+            dict(title="Ва-банк", questions=[dict(kind="wager", prompt="Ставка", solution=["да"])]),
+        ],
+    )
+    url = start(call, quiz)
+    call("POST", url + "/teams", dict(action="create", name="Команда"))
+    control(call, url)
+    control(call, url)
+    call("PUT", url + "/answer", dict(round=0, question=0, value=["да"], revision=0))
+    control(call, url, "close")
+    control(call, url)
+    assert control(call, url)["teams"][0]["score"] == 5
+    control(call, url)
+    control(call, url)
+    call("PUT", url + "/answer", dict(round=1, question=0, value=["1", "2", "3", "4"], revision=0))
+    review = control(call, url, "close")
+    assert call("GET", url + "?display=host")["teams"][0]["sheet"]["0"]["score"] == -2
+    call(
+        "POST",
+        url + "/score",
+        dict(question=0, score=-4, team_ids=[1], version=review["version"]),
+    )
+    assert control(call, url)["teams"][0]["sheet"]["0"]["score"] == -4
+    table = control(call, url)["teams"][0]
+    assert (table["round_score"], table["score"]) == (-4, 1)
+    control(call, url)
+    control(call, url)
+    bet = dict(round=2, question=0, value=["нет"], revision=0)
+    call("PUT", url + "/answer", dict(bet, stake=2), expected=400)
+    call("PUT", url + "/answer", dict(bet, stake=1))
+    control(call, url, "close")
+    control(call, url)
+    assert control(call, url)["teams"][0]["round_score"] == -1
+    assert control(call, url)["teams"][0]["score"] == 0
+
+
+def test_multiple_comma_texts_sum_signed_scores_after_corrections(call):
+    q = dict(kind="commas", prompt="Запятые", solution=["Раз, два, три."])
+    url = start(
+        call, dict(title="Квиз", rounds=[dict(title="Тексты", mode="round", questions=[q, q])])
+    )
+    call("POST", url + "/teams", dict(action="create", name="Команда"))
+    intro = control(call, url)
+    rates = intro["comma_scoring"]
+    call(
+        "PUT", url + "/comma-scoring", dict(version=intro["version"], rates=rates[:1]), expected=400
+    )
+    rates[0]["points"] = 2
+    call("PUT", url + "/comma-scoring", dict(version=intro["version"], rates=rates))
+    control(call, url)
+    call("PUT", url + "/answer", dict(round=0, question=0, value=["1", "2"], revision=0))
+    review = control(call, url, "close")
+    call("POST", url + "/score", dict(version=review["version"], question=0, score=1, team_ids=[1]))
+    control(call, url)
+    control(call, url)
+    table = control(call, url)["teams"][0]
+    assert (table["round_score"], table["score"]) == (-1, -1)
+
+
+def test_legacy_commas_keep_zero_missed_penalty_when_opened_or_copied(env, call):
+    definition = call("GET", "/quiz/example")
+    definition["rounds"] = [definition["rounds"][1]]
+    question = definition["rounds"][0]["questions"][0]
+    del question["missed_penalty"]
+    assert grade(prepare(definition)["rounds"][0]["questions"][0], {"value": ["1"]}) == -1
+    with env[1]() as conn, conn.begin():
+        old = QuizTemplate(definition=definition)
+        conn.add(old)
+        conn.flush()
+        template_id = old.id
+    original = call("GET", f"/quiz/templates/{template_id}")
+    copied = call("POST", "/quiz/validate", original["definition"])
+    assert copied["rounds"][0]["questions"][0]["missed_penalty"] == 0
+    assert grade(prepare(copied)["rounds"][0]["questions"][0], {"value": []}) == 0
 
 
 def test_timers_server_cutoff_and_restart(call, monkeypatch):
@@ -285,6 +576,263 @@ def test_quiz_upload_and_hidden_media(env, call):
     permissions(call, mode="public")
     assert client.get(game_path, headers=headers("player")).status_code == 404
     assert client.get(path, headers=headers("admin")).content == blob
+
+
+def test_round_videos_follow_stages_without_leaking_answers(env, call, monkeypatch):
+    stamp = db.now()
+    monkeypatch.setattr(db, "now", lambda: stamp)
+    _, _, client, tokens, ids = env
+    permissions(call, testers=[ids["player"]])
+    host = {"Authorization": "Bearer " + tokens["admin"]}
+    player = {"Authorization": "Bearer " + tokens["player"]}
+
+    def upload():
+        r = client.post(
+            "/api/quiz/media",
+            headers={**host, "Content-Type": "video/mp4"},
+            content=b"\0\0\0\x18ftypisom",
+        )
+        assert r.status_code == 201
+        return dict(r.json(), autoplay=True)
+
+    intro, question, outro, answer = [upload() for _ in range(4)]
+    answer["on_answer"] = True
+    q = dict(
+        prompt="Кто?",
+        solution=["Александр", "Саша"],
+        media=[question, answer],
+        points=2,
+        seconds=75,
+    )
+    settings = dict(
+        title="Видео",
+        intro_seconds=5,
+        intro_video=intro,
+        outro_video=outro,
+        extra=60,
+        questions=[q],
+    )
+    second = dict(
+        title="Второй",
+        intro_video=dict(intro, send_to_players=True, autoplay=False),
+        questions=[dict(prompt="Вопрос", solution=["x"])],
+    )
+    for invalid, status in [
+        (dict(intro, id="0" * 36), 400),
+        (dict(outro, mime="audio/mp4"), 422),
+        (answer, 422),
+    ]:
+        call(
+            "POST",
+            "/quiz/validate",
+            dict(title="Игра", rounds=[dict(settings, outro_video=invalid)]),
+            expected=status,
+        )
+    url = start(call, dict(title="Игра", rounds=[settings, second]))
+    call("POST", url + "/teams", dict(action="create", name="A"), "player")
+
+    def board():
+        return call("GET", url + "?display=board")
+
+    def media(item, grant=False):
+        return (
+            "/api/quiz/media/"
+            + item["id"]
+            + ("/playback" if grant else "")
+            + "?game_id="
+            + url.split("/")[-1]
+        )
+
+    def pause(item, status=200):
+        call(
+            "POST",
+            url + "/video",
+            dict(media_id=item["id"], playing=False, position=2, version=board()["version"]),
+            expected=status,
+        )
+
+    assert "round_video" not in board()
+    assert client.get(media(intro), headers=host).status_code == 404
+    control(call, url)
+    state = board()
+    assert state["phase"] == "intro" and state["questions"] == [] and state["deadline"] is None
+    assert state["round_video"] == intro and state["video"]["media_id"] == intro["id"]
+    for display in ("board", "player"):
+        data = call("GET", url + "?display=" + display, role="player")
+        assert "round_video" not in data and "video" not in data
+    assert client.get(media(intro), headers=player).status_code == 404
+    assert client.post(media(intro, True), headers=player).status_code == 403
+    assert client.post(media(outro, True), headers=host).status_code == 404
+    grant = client.post(media(intro, True), headers=host).json()
+    path = media(intro) + "&play=" + grant["handle"]
+    assert client.get(path).status_code == 200
+    pause(outro, 404)
+    pause(intro)
+    stamp += timedelta(seconds=300)
+    assert board()["phase"] == "intro" and not board()["video"]["playing"]
+    control(call, url)
+    state = board()
+    assert client.get(path).status_code == 404
+    assert (
+        state["video"]["media_id"] == question["id"] and state["deadline"] == stamp.timestamp() + 75
+    )
+    assert "round_video" not in state and "solution" not in state["questions"][0]
+    pause(intro, 404)
+    pause(answer, 404)
+    body = dict(round=0, question=0, value=["САША"], revision=0)
+    call("PUT", url + "/answer", body, "player")
+    stamp += timedelta(seconds=75)
+    assert board()["phase"] == "extra" and "video" not in board()
+    assert client.get(media(outro), headers=host).status_code == 404
+    stamp += timedelta(seconds=60)
+    state = board()
+    assert state["phase"] == "review" and state["deadline"] is None
+    assert state["round_video"] == outro and state["video"]["media_id"] == outro["id"]
+    assert answer["id"] not in str(state) and "solution" not in state["questions"][0]
+    assert client.get(media(outro), headers=host).status_code == 200
+    assert client.get(media(outro), headers=player).status_code == 404
+    assert client.post(media(answer, True), headers=host).status_code == 404
+    pause(answer, 404)
+    call("PUT", url + "/answer", body, "player", 409)
+    team = call("GET", url + "?display=host")["teams"][0]
+    assert team["sheet"]["0"]["score"] == 2
+    call(
+        "POST",
+        url + "/score",
+        dict(team_ids=[team["id"]], question=0, score=1, version=state["version"]),
+    )
+    stamp += timedelta(seconds=600)
+    assert board()["phase"] == "review" and board()["video"] == state["video"]
+    data = call("GET", url, role="player")
+    assert "score" not in data["teams"][0]["sheet"]["0"] and "round_video" not in data
+    control(call, url)
+    state = board()
+    assert state["phase"] == "reveal" and state["video"]["media_id"] == answer["id"]
+    assert state["questions"][0]["solution"] == ["Александр"]
+    assert client.get(media(outro), headers=host).status_code == 404
+    assert call("GET", url, role="player")["teams"][0]["sheet"]["0"]["score"] == 1
+    pause(outro, 404)
+    assert control(call, url)["phase"] == "table"
+    assert "video" not in board()
+    control(call, url)
+    assert "video" not in board()
+    assert call("GET", url, role="player")["round_video"]["id"] == intro["id"]
+    assert client.post(media(intro, True), headers=player).status_code == 200
+    pause(intro)
+    control(call, url)
+    assert client.get(media(intro), headers=player).status_code == 404
+
+
+def test_music_parts_and_reveal_files(env, call, monkeypatch):
+    stamp = db.now()
+    monkeypatch.setattr(db, "now", lambda: stamp)
+    _, _, client, tokens, ids = env
+    permissions(call, testers=[ids["player"]])
+    host = {"Authorization": "Bearer " + tokens["admin"]}
+    player = {"Authorization": "Bearer " + tokens["player"]}
+
+    def upload(mime):
+        response = client.post(
+            "/api/quiz/media", content=b"\0\0\0\x18ftypM4A ", headers={**host, "Content-Type": mime}
+        )
+        assert response.status_code == 201
+        return response.json()
+
+    question = dict(upload("audio/x-m4a"), autoplay=True)
+    clip = dict(upload("audio/m4a"), on_answer=True, autoplay=True)
+    cover = dict(upload("image/png"), on_answer=True)
+    next_cover = dict(upload("image/png"), on_answer=True)
+    shared = dict(upload("audio/mp4"), send_to_players=True, autoplay=True)
+    assert question["mime"] == clip["mime"] == "audio/mp4"
+    music = dict(
+        kind="parts",
+        prompt="Трек",
+        items=["Исполнитель", "Название"],
+        solution=["Группа", "Жёлтый"],
+        part_aliases=[["Группа 1"], ["Yellow"]],
+        media=[question, cover, clip],
+    )
+    definition = dict(
+        title="Игра",
+        rounds=[
+            dict(
+                title="Музыка",
+                auto=True,
+                seconds=45,
+                extra=60,
+                questions=[music, dict(music, media=[shared, next_cover])],
+            )
+        ],
+    )
+    for patch in (
+        dict(part_aliases=[["один"]]),
+        dict(media=[question, dict(shared, autoplay=True)]),
+        dict(media=[dict(cover, autoplay=True)]),
+    ):
+        bad = dict(title="Игра", rounds=[dict(title="Раунд", questions=[dict(music, **patch)])])
+        call("POST", "/quiz/validate", bad, expected=422)
+    url = start(call, definition)
+    call("POST", url + "/teams", dict(action="create", name="A"), "player")
+
+    def media_path(item, suffix=""):
+        return "/api/quiz/media/" + item["id"] + suffix + "?game_id=" + url.split("/")[-1]
+
+    control(call, url)
+    control(call, url)
+    data = call("GET", url, role="player")
+    board = call("GET", url + "?display=board")
+    assert data["questions"][0]["media"] == [] and "video" not in data
+    assert board["video"]["media_id"] == question["id"] and board["video"]["playing"]
+    assert board["questions"][0]["media"] == [question]
+    for view in (data, board, call("GET", url + "?display=host")):
+        assert not any(
+            key in str(view)
+            for key in ("part_aliases", "Yellow", "Группа", cover["id"], clip["id"])
+        )
+    for file in (question, clip, cover):
+        assert client.get(media_path(file), headers=player).status_code == 404
+        assert client.post(media_path(file, "/playback"), headers=player).status_code == 403
+    assert client.post(media_path(clip, "/playback"), headers=host).status_code == 404
+    cmd = dict(media_id=clip["id"], playing=True, position=0, version=board["version"])
+    call("POST", url + "/video", cmd, expected=404)
+    call("POST", url + "/video", dict(cmd, media_id=question["id"], playing=False))
+    assert not call("GET", url + "?display=board")["video"]["playing"]
+    answer = dict(round=0, question=0, value=["  ГРУППА   1 ", "yellow!"], revision=0)
+    call("PUT", url + "/answer", answer, "player")
+    stamp += timedelta(seconds=45)
+    board = call("GET", url + "?display=board")
+    assert board["index"] == 1 and board["video"]["media_id"] == shared["id"]
+    assert board["video"]["at"] == stamp.timestamp() + 1.5
+    assert client.post(media_path(shared, "/playback"), headers=player).status_code == 200
+    call("PUT", url + "/answer", dict(answer, question=1, value=["Yellow", "желтый"]), "player")
+    stamp += timedelta(seconds=45)
+    assert call("GET", url)["phase"] == "extra"
+    stamp += timedelta(seconds=60)
+    assert call("GET", url)["phase"] == "review"
+    for file in (cover, clip, next_cover):
+        assert client.get(media_path(file), headers=player).status_code == 404
+    assert "part_aliases" not in str(call("GET", url + "?display=host"))
+    control(call, url)
+    board = call("GET", url + "?display=board")
+    assert board["video"]["media_id"] == clip["id"] and board["video"]["playing"]
+    assert board["questions"][0]["media"] == [cover, clip]
+    call(
+        "POST",
+        url + "/video",
+        dict(cmd, media_id=question["id"], version=board["version"]),
+        expected=404,
+    )
+    data = call("GET", url, role="player")
+    assert data["teams"][0]["sheet"]["0"]["score"] == 2
+    assert "score" not in data["teams"][0]["sheet"]["1"]
+    assert data["questions"][0]["media"] == [cover]
+    assert client.get(media_path(cover), headers=player).status_code == 200
+    assert client.get(media_path(clip), headers=player).status_code == 404
+    assert client.get(media_path(next_cover), headers=player).status_code == 404
+    control(call, url)
+    assert client.get(media_path(next_cover), headers=player).status_code == 200
+    assert call("GET", url, role="player")["teams"][0]["sheet"]["1"]["score"] == 1
+    assert control(call, url)["teams"][0]["score"] == 3
 
 
 def test_video_only_for_host_and_trusted_board_with_range_and_revocation(env, call):
@@ -473,6 +1021,78 @@ def test_attachment_upload_limits_cleanup_and_mime_consistency(env, call, monkey
     call("POST", "/quiz/validate", example, expected=422)
     example["rounds"][0]["questions"][0]["media"] = [{**video, "mime": "image/png"}, video]
     call("POST", "/quiz/validate", example, expected=400)
+
+
+def test_fixed_stakes_on_each_prediction(call):
+    question = dict(
+        kind="single",
+        fixed_stakes=True,
+        prompt="Кто победил?",
+        options=["Белые", "Чёрные"],
+        solution=["Белые"],
+    )
+    template = dict(
+        title="Квиз", rounds=[dict(title="Ставки", mode="round", extra=0, questions=[question] * 6)]
+    )
+    for bad in [dict(penalty=2), dict(kind="multiple"), dict(fixed_stakes="true")]:
+        invalid = dict(template, rounds=[dict(title="Ставки", questions=[dict(question, **bad)])])
+        call("POST", "/quiz/validate", invalid, expected=422)
+    url = start(call, template)
+    call("POST", url + "/teams", dict(action="create", name="Тест"))
+    control(call, url)
+    q = control(call, url)["questions"][0]
+    assert q["points"] == 2 and q["fixed_stakes"] and "solution" not in q
+    a = dict(round=0, question=0, value=["Белые"], revision=0)
+    for stake in (0, 1, 3, 5, 100):
+        call("PUT", url + "/answer", dict(a, stake=stake), expected=400)
+    for bad in (["Ничья"], ["Белые", "Чёрные"], [""]):
+        call("PUT", url + "/answer", dict(a, value=bad, stake=4), expected=400)
+    for i, (value, stake) in enumerate(
+        [(["Белые"], 2), (["Белые"], 2), (["Чёрные"], 2), (["Чёрные"], 4), ([], 4)]
+    ):
+        call("PUT", url + "/answer", dict(a, question=i, value=value, stake=stake))
+    call("PUT", url + "/answer", dict(a, question=1, revision=1, stake=4))
+    call("PUT", url + "/answer", dict(a, question=1, revision=1, stake=2), expected=409)
+    call("PUT", url + "/submission", dict(round=0, submitted=True))
+    call("PUT", url + "/answer", dict(a, question=1, revision=2, stake=2), expected=409)
+    review = control(call, url, "close")
+    assert "score" not in review["teams"][0]["sheet"]["0"]
+    sheet = call("GET", url + "?display=host")["teams"][0]["sheet"]
+    assert [sheet[str(i)]["score"] for i in range(6)] == [4, 6, -2, -4, 0, 0]
+    for i in range(6):
+        assert control(call, url)["index"] == i
+    assert control(call, url)["teams"][0]["round_score"] == 4
+
+
+def test_fixed_stakes_do_not_reserve_or_require_wager_balance(call):
+    q = dict(kind="single", fixed_stakes=True, prompt="Кто?", options=["А", "Б"], solution=["А"])
+    wager = dict(kind="wager", prompt="Ва-банк", solution=["да"])
+    quiz = dict(
+        title="Квиз",
+        rounds=[
+            dict(title="Старт", questions=[q]),
+            dict(title="Финал", mode="round", questions=[q, wager]),
+        ],
+    )
+    url = start(call, quiz)
+    call("POST", url + "/teams", dict(action="create", name="Команда"))
+    control(call, url)
+    control(call, url)
+    bet = dict(round=0, question=0, revision=0, value=["А"], stake=2)
+    call("PUT", url + "/answer", bet)
+    control(call, url, "close")
+    control(call, url)
+    assert control(call, url)["teams"][0]["score"] == 4
+    control(call, url)
+    control(call, url)
+    call("PUT", url + "/answer", dict(bet, round=1, value=["Б"], stake=4))
+    all_in = dict(bet, round=1, question=1, value=["нет"])
+    call("PUT", url + "/answer", dict(all_in, stake=5), expected=400)
+    call("PUT", url + "/answer", dict(all_in, stake=4))
+    control(call, url, "close")
+    control(call, url)
+    control(call, url)
+    assert control(call, url)["teams"][0]["score"] == -4
 
 
 def test_individual_nearest_tie_and_wager_limit(call):

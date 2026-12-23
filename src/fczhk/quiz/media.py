@@ -24,6 +24,8 @@ PLAYBACK_TTL = 3600
 
 async def upload(ctx, request: Request):
     mime = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if mime in ("audio/x-m4a", "audio/m4a"):
+        mime = "audio/mp4"
     if mime not in get_args(MediaType):
         raise DomainError("Выберите изображение, аудио или видео поддерживаемого формата")
     limit = VIDEO_MIB if mime.startswith("video/") else OTHER_MIB
@@ -56,10 +58,10 @@ async def upload(ctx, request: Request):
                     await target.write(chunk)
         if not size:
             raise DomainError("Пустой файл")
-        if (mime == "video/mp4" and header[4:8] != b"ftyp") or (
+        if (mime in ("video/mp4", "audio/mp4") and header[4:8] != b"ftyp") or (
             mime == "video/webm" and header[:4] != b"\x1a\x45\xdf\xa3"
         ):
-            raise DomainError("Формат файла не соответствует видео. Выберите MP4 или WebM.")
+            raise DomainError("Проверьте формат файла. Ожидается MP4, M4A или WebM.")
         player = await ctx.current(request.headers.get("authorization", ""))
         await run_in_threadpool(publish, player)
         published = True
@@ -86,7 +88,7 @@ def send_file(root: Path, item: QuizMedia):
 
 
 class Playback:
-    """Native video cannot send Bearer headers. Bind a short-lived cookie to one file and game."""
+    """Native playback cannot send Bearer headers. Bind a short-lived cookie to one file and game."""
 
     def __init__(self):
         self.key = secrets.token_bytes(32)

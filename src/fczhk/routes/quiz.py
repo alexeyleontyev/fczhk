@@ -1,5 +1,6 @@
 """Private quiz endpoints. Football admin status never grants access here."""
 
+from copy import deepcopy
 from pathlib import Path
 from typing import Literal
 
@@ -15,7 +16,17 @@ from starlette.routing import Match
 from ..models import Player, QuizGame, QuizMedia, QuizTemplate
 from ..quiz import media as attachments
 from ..quiz.access import Access, SettingsEdit, access, change_access, settings_data
-from ..quiz.game import Answer, Control, Mark, Run, Submission, TeamEdit, VideoCommand, initial
+from ..quiz.game import (
+    Answer,
+    CommaScoring,
+    Control,
+    Mark,
+    Run,
+    Submission,
+    TeamEdit,
+    VideoCommand,
+    initial,
+)
 from ..quiz.questions import Definition, prepare, visible_media
 from ..schemas import Version
 from ..services import DomainError, audit
@@ -32,6 +43,9 @@ class OpenGame(Version):
 
 def validate_media(db, definition):
     refs = {(m.id, m.mime) for r in definition.rounds for q in r.questions for m in q.media}
+    refs.update(
+        (m.id, m.mime) for r in definition.rounds for m in (r.intro_video, r.outro_video) if m
+    )
     ids = {media_id for media_id, _ in refs}
     if (
         refs
@@ -141,7 +155,13 @@ def router(ctx):
         t = db.get(QuizTemplate, template_id)
         if not t:
             raise DomainError("Шаблон не найден", 404)
-        return dict(id=t.id, version=t.version, definition=t.definition)
+        # Editing or copying a saved template must preserve its original scoring.
+        definition = deepcopy(t.definition)
+        for r in definition["rounds"]:
+            for q in r["questions"]:
+                if q["kind"] == "commas":
+                    q.setdefault("missed_penalty", 0)
+        return dict(id=t.id, version=t.version, definition=definition)
 
     @app.post("/templates", status_code=201)
     def create_template(body: Definition, rights: Access = Depends(host), db: Session = database):
@@ -180,13 +200,21 @@ def router(ctx):
             rights.require_host()
         else:
             run = Run(db, rights, game_id)
-            if not any(
+            clip = run.round_video()
+            allowed_clip = (
+                clip
+                and clip["id"] == media_id
+                and (rights.host or clip.get("send_to_players") is True)
+            )
+            if not allowed_clip and not any(
                 m["id"] == media_id
-                for q in run.visible_questions()
-                for m in visible_media(q, presentation=rights.host, player=not rights.host)
+                for i, q in enumerate(run.visible_questions())
+                for m in visible_media(
+                    q, presentation=rights.host, player=not rights.host, reveal=run.revealed(i)
+                )
             ):
                 if request.method == "POST" and not rights.host:
-                    raise DomainError("Видео недоступно для игроков", 403)
+                    raise DomainError("Файл недоступен для игроков", 403)
                 raise DomainError("Не найдено", 404)
         item = db.get(QuizMedia, media_id)
         if not item:
@@ -200,7 +228,7 @@ def router(ctx):
         game_id: int | None = None,
         item: QuizMedia = Depends(attachment),
     ):
-        if not item.mime.startswith("video/"):
+        if not item.mime.startswith(("video/", "audio/")):
             raise DomainError("Не найдено", 404)
         return playback.issue(
             response,
@@ -293,6 +321,11 @@ def router(ctx):
     @app.post("/games/{game_id}/control", dependencies=[Depends(host)])
     def control(body: Control, run: Run = Depends(game)):
         run.control(body)
+        return {"ok": True}
+
+    @app.put("/games/{game_id}/comma-scoring", dependencies=[Depends(host)])
+    def comma_scoring(body: CommaScoring, run: Run = Depends(game)):
+        run.set_comma_scoring(body)
         return {"ok": True}
 
     @app.post("/games/{game_id}/video", dependencies=[Depends(host)])
