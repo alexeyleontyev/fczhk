@@ -166,6 +166,9 @@ test('private team quiz, captain sheet, independent board, reveal and final', as
     await expect(page.getByText('Доступ сохранён')).toBeVisible()
     await host('Ведущий')
     await host('Пример на 10 вопросов')
+    await page
+      .getByLabel('Переписка для показа с ответом')
+      .fill('12:30 · Капитан — Вот это гол!\n12:31 · Вратарь — Я старался — честно.')
     await ok(page)
     await page.locator('.q-chapter').nth(1).click()
     await page.getByLabel('Только отмеченные места для запятых').check()
@@ -271,9 +274,17 @@ test('private team quiz, captain sheet, independent board, reveal and final', as
     await expect(member.getByLabel('Ответ команды')).toBeDisabled()
     await expect(member.locator('.q-solution')).toHaveCount(0)
     await expect(board.locator('.q-solution')).toHaveCount(0)
+    for (const screen of [member, board]) {
+      await expect(screen.getByLabel('Из чата')).toHaveCount(0)
+    }
     await host('Показать ответ')
     await expect(member.getByText('Баллы за вопрос +1')).toBeVisible()
     await expect(board.locator('.q-solution')).toContainText('жёлтый')
+    for (const screen of [member, board]) {
+      const messages = screen.getByLabel('Из чата').locator('blockquote')
+      await expect(messages.locator('header')).toHaveText(['Капитан 12:30', 'Вратарь 12:31'])
+      await expect(messages.last()).toContainText('Я старался — честно.')
+    }
     await host('Следующий вопрос')
     await expect(board.locator('.q-board-item')).toHaveCount(3)
     await expect(board.locator('.q-board-item.correct')).toHaveCount(0)

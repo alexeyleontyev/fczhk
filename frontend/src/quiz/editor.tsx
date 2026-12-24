@@ -425,10 +425,10 @@ function EditQuestion({
         />
       </label>
       <label>
-        Переписка для показа с ответом
+        Переписка для показа с ответом (по одной реплике на строку)
         <textarea
           rows={2}
-          placeholder="Каждая реплика с новой строки"
+          placeholder="12:30 · Автор — Текст сообщения"
           maxLength={1500}
           value={q.answer_chat || ''}
           onChange={(e) => update({ answer_chat: e.target.value })}
