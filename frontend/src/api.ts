@@ -66,10 +66,14 @@ async function request<T>(
   body?: BodyInit,
   contentType = 'application/json',
   timeoutMs = method === 'GET' ? 10000 : 15000,
+  signal?: AbortSignal,
 ): Promise<T> {
   const sentToken = token
   for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     const controller = new AbortController()
+    const abort = () => controller.abort()
+    signal?.addEventListener('abort', abort, { once: true })
     let timedOut = false
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -114,12 +118,14 @@ async function request<T>(
         }),
       ])
     } catch (cause) {
+      if (signal?.aborted) throw cause
       const error =
         cause instanceof ApiError ? cause : new ConnectionError(method !== 'GET', timedOut)
       const retryable = error instanceof ConnectionError || [502, 503, 504].includes(error.status)
       if (method !== 'GET' || attempt > 0 || !retryable || sentToken !== token || !navigator.onLine)
         throw error
     } finally {
+      signal?.removeEventListener('abort', abort)
       clearTimeout(timer)
     }
     await new Promise((resolve) => setTimeout(resolve, 400))
@@ -140,12 +146,20 @@ async function json(response: Response): Promise<unknown> {
     )
   }
 }
-export async function fetchJson<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function fetchJson<T>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   return request(
     path,
     method,
     json,
     body === undefined ? undefined : JSON.stringify(body),
+    undefined,
+    undefined,
+    signal,
   ) as Promise<T>
 }
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -183,6 +197,14 @@ export async function loadSection(id: string): Promise<typeof import('./quiz')> 
 export async function uploadImage(path: string, file: File): Promise<void> {
   changed(path, await request(path, 'PUT', json, file, file.type || 'application/octet-stream'))
 }
-export async function imageBlob(path: string): Promise<Blob> {
-  return request(path, 'GET', (response) => response.blob())
+export async function imageBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  return request(
+    path,
+    'GET',
+    (response) => response.blob(),
+    undefined,
+    undefined,
+    undefined,
+    signal,
+  )
 }

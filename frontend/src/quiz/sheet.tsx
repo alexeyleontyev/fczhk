@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { Prompt } from './prompt'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { fetchJson as api, ApiError, privateDraftPrefix, sessionVersion } from '../api'
 import { Button } from '../ui'
-import { Attachment } from './editor'
+import { Attachment } from './attachment'
 import { PlayerVideo } from './video'
 import {
   commaRule,
@@ -474,7 +475,7 @@ export function Task({ q, game }: { q: Question; game: number }) {
           </>
         )}
       </div>
-      <h2 className="q-prompt">{q.prompt}</h2>
+      <Prompt q={q} />
       {q.media
         .filter((m) => m.mime.startsWith('image/'))
         .map((m) => (
@@ -503,6 +504,17 @@ export function Sheet({
   const reveal = g.phase === 'reveal'
   const active = g.presented
   const i = reveal ? g.index : Math.min(chosen ?? active, g.questions.length - 1)
+  const task = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    // The timer and manual question picker remain reachable. A late picture
+    // must not move the instruction back above the top of the viewport.
+    const element = task.current
+    if (!element) return
+    const top = element.getBoundingClientRect().top
+    if (top < 12 || top > window.innerHeight * 0.4) {
+      window.scrollTo({ top: Math.max(0, window.scrollY + top - 128), behavior: 'instant' })
+    }
+  }, [g.round, i, reveal])
   const q = g.questions[i],
     entry = sheet[i] || blank
   const max = Math.max(
@@ -546,7 +558,7 @@ export function Sheet({
       {g.phase === 'review' && <p>Бланки закрыты. Ведущий проверяет ответы.</p>}
       {playing && (submitted ? <p role="status">Бланк сдан</p> : status)}
       {q && (
-        <section className="q-task" key={i}>
+        <section className="q-task q-player-task" ref={task} key={i}>
           <Task q={q} game={g.id} />
           {q.media
             .filter((m) => !m.mime.startsWith('image/') && m.send_to_players === true)

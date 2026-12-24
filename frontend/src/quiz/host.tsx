@@ -1,3 +1,4 @@
+import { Prompt } from './prompt'
 import { useEffect, useState } from 'react'
 import { CircleCheck } from 'lucide-react'
 import { fetchJson as api } from '../api'
@@ -514,7 +515,7 @@ export function Review({ g, execute, busy }: { g: Game; execute: Execute; busy: 
               </button>
             ))}
           </div>
-          <h3>{q.prompt}</h3>
+          <Prompt q={q} review />
           {q.fixed_stakes && <small>{stakeRule(q)}</small>}
           {q.kind === 'commas' && <small>{commaRule(q)}</small>}
           <Solution q={q} />

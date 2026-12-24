@@ -81,6 +81,7 @@ export type Team = {
   round_score?: number
 }
 export type Game = {
+  cursor?: string
   id: number
   title: string
   testing: boolean

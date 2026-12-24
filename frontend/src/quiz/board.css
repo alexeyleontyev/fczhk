@@ -618,3 +618,19 @@
     text-align: left;
   }
 }
+
+.q-board .q-board-question .q-quoted h2.q-prompt {
+  font:
+    600 1.26em/1.22 system-ui,
+    sans-serif;
+  text-wrap: balance;
+  margin: 0;
+}
+.q-board .q-quoted blockquote {
+  margin: 0.55em auto 0;
+  font-size: 1.29em;
+  line-height: 1.25;
+  text-wrap: pretty;
+  padding-block: 0.45em;
+  max-width: 49em;
+}

@@ -1,3 +1,4 @@
+import { GamePictures } from './attachment'
 import { useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Maximize2, Monitor, Timer, Users } from 'lucide-react'
@@ -225,44 +226,66 @@ function Live({
   const [error, fail] = useState(''),
     [connection, warn] = useState(''),
     [busy, wait] = useState(false)
-  const [serial, refetch] = useState(0)
   const host = display === 'host',
     board = display === 'board'
   const path = '/quiz/games/' + id
   const finished = game?.phase === 'finished'
   useEffect(() => {
-    if (finished) return
-    let active = true,
-      loading = false
-    async function read() {
-      if (loading || !active) return
-      loading = true
-      try {
-        const next = await api<Game>(path + '?display=' + display)
-        if (active) {
-          set((old) => (!old || next.server_time >= old.server_time ? next : old))
-          warn('')
+    if (finished || busy) return
+    let current = game
+    let timer: ReturnType<typeof setTimeout>
+    let pending: AbortController | undefined
+    async function read(immediate = false) {
+      clearTimeout(timer)
+      pending?.abort()
+      if (document.hidden) return
+      pending = new AbortController()
+      const { signal } = pending
+      const query = new URLSearchParams({ display })
+      if (!immediate && current?.cursor) {
+        // Keep answer progress fresh without broadcasting every keystroke.
+        // Automatic transitions use the server clock even when the host is idle.
+        const playing = current.phase === 'play' || current.phase === 'extra'
+        let ms = display !== 'board' && playing ? 1150 : 4000
+        if (playing && current.paused_at === null) {
+          for (const due of [current.deadline, current.limit]) {
+            if (due && due > current.server_time)
+              ms = Math.min(ms, Math.ceil((due - current.server_time) * 1000))
+          }
         }
+        query.set('since', current.cursor)
+        query.set('wait_ms', String(ms))
+      }
+      try {
+        const next = await api<Game>(path + '?' + query, 'GET', undefined, signal)
+        if (signal.aborted) return
+        current = next
+        set((old) => (!old || next.server_time >= old.server_time ? next : old))
+        warn('')
+        if (next.phase !== 'finished') timer = setTimeout(read, next.cursor ? 0 : 1200)
       } catch (e) {
-        if (!active) return
+        if (signal.aborted) return
         if (e instanceof ApiError && [403, 404].includes(e.status)) {
           set(undefined)
           denied()
           reload()
-        } else warn((e as Error).message)
-      } finally {
-        loading = false
+        } else {
+          warn((e as Error).message)
+          timer = setTimeout(() => void read(true), 1200)
+        }
       }
     }
+    const resume = () => void read(true)
     void read()
-    const timer = setInterval(() => void read(), 1200)
-    window.addEventListener('online', read)
+    window.addEventListener('online', resume)
+    document.addEventListener('visibilitychange', resume)
     return () => {
-      active = false
-      clearInterval(timer)
-      window.removeEventListener('online', read)
+      clearTimeout(timer)
+      pending?.abort()
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
     }
-  }, [path, display, serial, finished])
+  }, [path, display, busy, finished])
   const execute: Execute = async (action, body, method = 'POST') => {
     if (busy) return
     wait(true)
@@ -276,7 +299,6 @@ function Live({
       fail((e as Error).message)
     } finally {
       wait(false)
-      refetch((n) => n + 1)
     }
   }
   if (!game) return <p role="status">{connection || 'Загружаем игру…'}</p>
@@ -288,7 +310,7 @@ function Live({
   const lobby = g.phase === 'lobby',
     table = ['table', 'finished'].includes(g.phase)
   const content = (
-    <>
+    <GamePictures game={g.id} display={display} key={finished ? 'finished' : 'active'}>
       {board ? (
         <BoardHeader g={g} phase={phaseLabel}>
           <Clock g={g} board />
@@ -458,7 +480,7 @@ function Live({
           Отменить игру
         </Button>
       )}
-    </>
+    </GamePictures>
   )
   if (!host) return content
   return (

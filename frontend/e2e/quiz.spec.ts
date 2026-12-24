@@ -871,3 +871,83 @@ test('uploaded video follows host controls on TV, phones play opted-in clips on 
     await phone.close()
   }
 })
+
+test('mobile quiz separates a passage, retries a broken image and reuses it only for this game', async ({
+  page,
+  request,
+}) => {
+  const owner = await (await request.post('/api/auth/demo/admin')).json()
+  const headers = { Authorization: 'Bearer ' + owner.token }
+  const media = await (
+    await request.post('/api/quiz/media', {
+      headers: { ...headers, 'Content-Type': 'image/webp' },
+      data: readFileSync('public/assets/club/crest.webp'),
+    })
+  ).json()
+  const definition = {
+    title: 'Проверка картинок',
+    rounds: [
+      {
+        title: 'Раунд',
+        mode: 'manual',
+        questions: [
+          { kind: 'order', prompt: 'Вставьте знаки\nНачало ❶\nКонец ❷', solution: ['+', '−'] },
+          { prompt: 'Узнайте эмблему', solution: ['Команда'], media: [media] },
+        ],
+      },
+    ],
+  }
+  const template = await (
+    await request.post('/api/quiz/templates', { headers, data: definition })
+  ).json()
+  const { id } = await (
+    await request.post('/api/quiz/games', {
+      headers,
+      data: { template_id: template.id, version: template.version, testing: true },
+    })
+  ).json()
+  const path = '/api/quiz/games/' + id
+  const control = async (action: string) => {
+    const { version } = await (await request.get(path, { headers })).json()
+    expect(
+      (await request.post(path + '/control', { headers, data: { version, action } })).ok(),
+    ).toBe(true)
+  }
+  try {
+    await request.post(path + '/teams', { headers, data: { action: 'create', name: 'А' } })
+    await control('next')
+    await control('next')
+    let requests = 0
+    await page.route('**/api/quiz/media/' + media.id + '?*', async (route) => {
+      const params = new URL(route.request().url()).searchParams
+      expect(params.get('game_id')).toBe(String(id))
+      expect(params.get('size')).toBe('phone')
+      if (++requests === 1)
+        return route.fulfill({ status: 200, contentType: 'image/webp', body: 'broken' })
+      return route.continue()
+    })
+    await page.addInitScript((token) => sessionStorage.setItem('fczhk-session', token), owner.token)
+    await page.setViewportSize({ width: 360, height: 640 })
+    await page.goto('/?screen=quiz')
+    const task = page.locator('.q-player-task')
+    await expect(task.locator('h2')).toHaveText('Вставьте знаки')
+    await expect(task.locator('blockquote')).toHaveText('Начало ❶\nКонец ❷')
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await control('next')
+    await task.getByRole('button', { name: 'Повторить загрузку' }).click()
+    const img = task.locator('img')
+    await expect(img).toBeVisible()
+    await img.evaluate((el: HTMLImageElement) => el.decode())
+    expect((await task.locator('h2').boundingBox())!.y).toBeGreaterThanOrEqual(0)
+    await page.locator('.q-sheet .q-pick').nth(0).click()
+    await expect(task.locator('blockquote')).toBeVisible()
+    await page.locator('.q-sheet .q-pick').nth(1).click()
+    await expect(img).toBeVisible()
+    expect(requests).toBe(2)
+    await page.reload()
+    await expect(img).toBeVisible()
+    expect(requests).toBe(3)
+  } finally {
+    await control('cancel')
+  }
+})

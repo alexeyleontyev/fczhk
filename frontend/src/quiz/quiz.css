@@ -1034,3 +1034,37 @@
     margin: 0;
   }
 }
+
+.q-picture-status {
+  min-height: 7rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  text-align: center;
+}
+.q-picture-status progress {
+  accent-color: var(--ink);
+  height: 0.4rem;
+  max-width: 90%;
+}
+.quiz .q-quoted blockquote {
+  margin: 0.8em 0;
+  border-inline-start: 4px solid var(--sun);
+  padding: 0.65em 0.9em;
+  background: #c7b65d1c;
+  text-align: left;
+  white-space: pre-line;
+  font:
+    500 1.16rem/1.43 Georgia,
+    serif;
+}
+.quiz .q-quoted h2.q-prompt {
+  font-size: clamp(1.25rem, 3vw, 1.65rem);
+  line-height: 1.25;
+}
+.q-player-task {
+  overflow-anchor: none;
+  scroll-margin-top: 1rem;
+}

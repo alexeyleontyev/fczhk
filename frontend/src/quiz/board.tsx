@@ -1,6 +1,7 @@
+import { Prompt } from './prompt'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Check, ClipboardCheck } from 'lucide-react'
-import { Attachment } from './editor'
+import { Attachment } from './attachment'
 import { VideoPlayer } from './video'
 import { CommaText, Solution } from './sheet'
 import { commaRule, kinds, stakeRule, type Game, type Question } from './types'
@@ -219,7 +220,7 @@ export function BoardQuestion({ g }: { g: Game }) {
         </div>
         {film ? null : cover && q.solution ? (
           <div className="q-album">
-            <Attachment key={cover.id} media={cover} game={g.id} />
+            <Attachment key={cover.id} media={cover} game={g.id} board />
             <div>
               <strong>{q.solution[0]}</strong>
               <h2 className="q-prompt">{q.solution[1]}</h2>
@@ -227,11 +228,7 @@ export function BoardQuestion({ g }: { g: Game }) {
             </div>
           </div>
         ) : (
-          <h2 className="q-prompt">
-            {prompt
-              .split(/(\d+:\d+)/)
-              .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
-          </h2>
+          <Prompt q={q} text={prompt} board />
         )}
         {q.media.length > 0 && (
           <div className="q-board-media">
@@ -241,7 +238,7 @@ export function BoardQuestion({ g }: { g: Game }) {
                 !m.mime.startsWith('image/') ? (
                   <VideoPlayer key={m.id} media={m} game={g} />
                 ) : (
-                  <Attachment key={m.id} media={m} game={g.id} />
+                  <Attachment key={m.id} media={m} game={g.id} board />
                 ),
               )}
           </div>

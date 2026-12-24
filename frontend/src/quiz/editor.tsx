@@ -1,5 +1,7 @@
+import { Attachment } from './attachment'
+import { Prompt } from './prompt'
 import { useEffect, useRef, useState } from 'react'
-import { fetchJson as api, imageBlob, uploadMedia } from '../api'
+import { fetchJson as api, uploadMedia } from '../api'
 import { Button } from '../ui'
 import { VideoPlayer } from './video'
 import { checkedFile, FolderImport } from './bundle'
@@ -49,32 +51,6 @@ const newRound = (): Round => ({
 })
 type Template = { id: number; title: string; version: number; rounds: number; questions: number }
 type Draft = { id?: number; version?: number; definition: Definition }
-
-export function Attachment({ media, game }: { media: Media; game?: number }) {
-  const [url, set] = useState('')
-  const [error, fail] = useState('')
-  useEffect(() => {
-    let active = true,
-      tmp = ''
-    imageBlob('/quiz/media/' + media.id + (game ? '?game_id=' + game : ''))
-      .then((b) => {
-        if (active) {
-          tmp = URL.createObjectURL(b)
-          set(tmp)
-        }
-      })
-      .catch((e) => {
-        if (active) fail(e.message)
-      })
-    return () => {
-      active = false
-      if (tmp) URL.revokeObjectURL(tmp)
-    }
-  }, [media.id, game])
-  if (!url) return <small>{error || 'Загружаем файл…'}</small>
-  if (media.mime.startsWith('image/')) return <img src={url} alt="Иллюстрация к вопросу" />
-  return <audio controls src={url} />
-}
 
 function Count({
   label,
@@ -1054,7 +1030,7 @@ function TemplatePreview({ definition, close }: { definition: Definition; close:
               {reveal ? 'Скрыть ответ' : 'Показать ответ'}
             </Button>
           </div>
-          <h2 className="q-prompt">{q.prompt}</h2>
+          <Prompt q={q} />
           {q.media
             .filter((m) => !!m.on_answer === answerFiles)
             .map((m, i) =>
