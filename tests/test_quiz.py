@@ -814,6 +814,20 @@ def test_music_parts_and_reveal_files(env, call, monkeypatch):
     for file in (cover, clip, next_cover):
         assert client.get(media_path(file), headers=player).status_code == 404
     assert "part_aliases" not in str(call("GET", url + "?display=host"))
+    recap = control(call, url, "recap", display="board")
+    assert recap["phase"] == "recap" and recap["index"] == 0
+    assert recap["questions"][0]["media"] == [question]
+    assert "solution" not in recap["questions"][0] and "video" not in recap
+    assert recap["deadline"] is None and recap["limit"] is None
+    data = call("GET", url, role="player")
+    assert data["questions"][0]["media"] == []
+    assert "score" not in data["teams"][0]["sheet"]["0"]
+    call("PUT", url + "/answer", answer, "player", 409)
+    call("PUT", url + "/submission", dict(round=0, submitted=False), "player", 409)
+    call("POST", url + "/control", dict(version=recap["version"], action="recap"), expected=409)
+    assert client.get(media_path(cover), headers=player).status_code == 404
+    assert client.post(media_path(clip, "/playback"), headers=host).status_code == 404
+    call("POST", url + "/video", dict(cmd, version=recap["version"], media_id=question["id"]))
     control(call, url)
     board = call("GET", url + "?display=board")
     assert board["video"]["media_id"] == clip["id"] and board["video"]["playing"]
@@ -830,6 +844,15 @@ def test_music_parts_and_reveal_files(env, call, monkeypatch):
     assert data["questions"][0]["media"] == [cover]
     assert client.get(media_path(cover), headers=player).status_code == 200
     assert client.get(media_path(clip), headers=player).status_code == 404
+    assert client.get(media_path(next_cover), headers=player).status_code == 404
+    control(call, url, "recap")
+    data = call("GET", url, role="player")
+    assert data["phase"] == "recap" and data["index"] == 1
+    assert data["questions"][1]["media"] == [shared]
+    assert "solution" not in data["questions"][1]
+    assert data["questions"][0]["media"] == [cover]
+    assert data["teams"][0]["sheet"]["0"]["score"] == 2
+    assert "score" not in data["teams"][0]["sheet"]["1"]
     assert client.get(media_path(next_cover), headers=player).status_code == 404
     control(call, url)
     assert client.get(media_path(next_cover), headers=player).status_code == 200

@@ -571,14 +571,27 @@
   width: 1.25em;
   height: 1.25em;
 }
-.q-board .q-standing {
-  font-size: 1.4em;
-  grid-template-columns: 2em 1fr 4em 4em;
-  padding: 0.32em 0.6em;
-}
-.q-board .q-standing:first-of-type {
-  font-size: 1em;
-  grid-template-columns: 2.8em 1fr 5.6em 5.6em;
+@media (min-width: 851px) {
+  .q-board > section:has(.q-standing) {
+    padding-block: 0.5em;
+  }
+  .q-board > section:has(.q-standing) h2 {
+    font-size: 2.05em;
+    margin-bottom: 0.2em;
+  }
+  .q-board .q-standing {
+    /* Reserve space for the masthead, result title and column headings. */
+    font-size: clamp(0.85em, calc(33dvh / var(--team-count)), 1.4em);
+    grid-template-columns: 5% minmax(0, 1fr) 12% 12%;
+    padding: 0.2em 1.2%;
+    min-height: 0;
+  }
+  .q-board section[data-one-score] .q-standing {
+    grid-template-columns: 5% minmax(0, 1fr) 12%;
+  }
+  .q-board .q-standing:first-of-type {
+    font-size: 1em;
+  }
 }
 .q-board .q-invite {
   justify-content: center;
@@ -619,6 +632,9 @@
   }
   .q-board .q-clock {
     font-size: 0.8em;
+  }
+  .q-board section[data-one-score] .q-standing {
+    grid-template-columns: 2em minmax(0, 1fr) 4em;
   }
   .q-board .q-standing,
   .q-board .q-standing:first-of-type {

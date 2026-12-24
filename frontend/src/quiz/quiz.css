@@ -1077,7 +1077,7 @@ html:has(.q-player-task) {
   overflow-anchor: none;
 }
 
-.quiz section[data-one-score] .q-standing {
+.quiz:not(.q-board) section[data-one-score] .q-standing {
   grid-template-columns: 2em minmax(0, 1fr) 4.5em;
 }
 .q-show-scores {

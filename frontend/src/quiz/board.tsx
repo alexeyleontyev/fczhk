@@ -126,6 +126,7 @@ function BoardFoot({ g, q, index }: { g: Game; q: Question; index: number }) {
   const choice = q.kind === 'single' || q.kind === 'multiple'
   let status = 'Все вопросы открыты'
   if (reveal) status = 'Разбор ответов'
+  else if (g.phase === 'recap') status = 'Повтор вопроса'
   else if (g.phase === 'extra') status = 'Проверьте бланки'
   else if (remaining) status = 'Впереди ещё ' + quantity(remaining, 'вопрос', 'вопроса', 'вопросов')
   return (
@@ -140,7 +141,9 @@ function BoardFoot({ g, q, index }: { g: Game; q: Question; index: number }) {
         )}
         {status}
       </div>
-      {reveal ? (
+      {g.phase === 'recap' ? (
+        <span>Бланки закрыты</span>
+      ) : reveal ? (
         choice && (
           <span>
             {q.explanation || (q.kind === 'single' ? 'Правильный ответ' : 'Правильные ответы')}

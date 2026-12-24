@@ -1,5 +1,5 @@
 import { GamePictures } from './attachment'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Maximize2, Monitor, Timer, Users } from 'lucide-react'
 import { fetchJson as api, ApiError } from '../api'
@@ -29,6 +29,7 @@ const phases = {
   play: 'Идёт раунд',
   extra: 'Проверка бланков командами',
   review: 'Проверка ведущим',
+  recap: 'Повтор вопроса',
   reveal: 'Разбор',
   table: 'Итоги раунда',
   finished: 'Итоги игры',
@@ -135,6 +136,7 @@ function Table({ g, overlay = false }: { g: Game; overlay?: boolean }) {
     <section
       className={overlay ? 'q-board-totals' : undefined}
       data-one-score={!round || !totals || undefined}
+      style={{ '--team-count': Math.max(1, g.teams.length) } as CSSProperties}
     >
       <h2>{title}</h2>
       {!g.teams.length && <p>Пока нет команд</p>}
@@ -164,7 +166,7 @@ function Presentation({ g, execute, busy }: { g: Game; execute?: Execute; busy: 
   const q = g.questions[i]
   return (
     <section className="q-task">
-      {!reveal && g.questions.length > 1 && (
+      {!reveal && g.phase !== 'recap' && g.questions.length > 1 && (
         <div className="q-actions">
           <small>На общем экране</small>
           {g.questions.map((_, n) => (
@@ -214,9 +216,11 @@ function Presentation({ g, execute, busy }: { g: Game; execute?: Execute; busy: 
                 ),
             )}
           </div>
-          <p className="q-submitted-count">
-            Сдали бланк {g.submitted.length} из {g.teams.length}
-          </p>
+          {g.phase !== 'recap' && (
+            <p className="q-submitted-count">
+              Сдали бланк {g.submitted.length} из {g.teams.length}
+            </p>
+          )}
         </>
       )}
     </section>
@@ -354,7 +358,9 @@ function Live({
               ) : (
                 <>
                   Раунд {g.round + 1} из {g.rounds}
-                  {g.phase === 'reveal' || (g.phase === 'play' && g.mode !== 'round')
+                  {g.phase === 'reveal' ||
+                  g.phase === 'recap' ||
+                  (g.phase === 'play' && g.mode !== 'round')
                     ? ' · Вопрос ' + (g.index + 1) + ' из ' + g.count
                     : ''}
                 </>

@@ -503,7 +503,8 @@ export function Sheet({
   const [chosen, pick] = useState<number | null>(null)
   const reveal = g.phase === 'reveal'
   const active = g.presented
-  const i = reveal ? g.index : Math.min(chosen ?? active, g.questions.length - 1)
+  const recap = g.phase === 'recap'
+  const i = reveal || recap ? g.index : Math.min(chosen ?? active, g.questions.length - 1)
   const task = useRef<HTMLElement>(null)
   const picker = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -515,7 +516,7 @@ export function Sheet({
     const start = picker.current?.getBoundingClientRect().top ?? top
     const offset = Math.max(start - 12, top - window.innerHeight * 0.3)
     window.scrollTo({ top: Math.max(0, window.scrollY + offset), behavior: 'instant' })
-  }, [g.round, i, reveal])
+  }, [g.round, i, reveal, recap])
   const q = g.questions[i],
     entry = sheet[i] || blank
   const max = Math.max(
@@ -529,7 +530,7 @@ export function Sheet({
   const playing = ['play', 'extra'].includes(g.phase)
   return (
     <>
-      {!reveal && (
+      {!reveal && !recap && (
         <div ref={picker} className="q-actions q-sheet" data-count={g.count}>
           {Array.from({ length: g.count }, (_, n) => (
             <button
@@ -559,7 +560,12 @@ export function Sheet({
       {g.phase === 'review' && <p>Бланки закрыты. Ведущий проверяет ответы.</p>}
       {playing && (submitted ? <p role="status">Бланк сдан</p> : status)}
       {q && (
-        <section className="q-task q-player-task" ref={task} key={i}>
+        <section className="q-task q-player-task" ref={task} key={[i, recap, reveal].join('-')}>
+          {recap && (
+            <strong>
+              Повтор вопроса {i + 1} из {g.count} · Бланки закрыты
+            </strong>
+          )}
           <Task q={q} game={g.id} />
           {q.media
             .filter((m) => !m.mime.startsWith('image/') && m.send_to_players === true)

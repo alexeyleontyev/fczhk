@@ -94,7 +94,7 @@ export type Game = {
   round_video?: Media
   variable_seconds?: boolean
   video?: { media_id: string; playing: boolean; position: number; at: number }
-  phase: 'lobby' | 'intro' | 'play' | 'extra' | 'review' | 'reveal' | 'table' | 'finished'
+  phase: 'lobby' | 'intro' | 'play' | 'extra' | 'review' | 'recap' | 'reveal' | 'table' | 'finished'
   deadline: number | null
   limit: number | null
   paused_at: number | null

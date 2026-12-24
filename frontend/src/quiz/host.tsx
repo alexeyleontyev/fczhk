@@ -325,8 +325,10 @@ function nextLabel(g: Game) {
       return 'Закрыть бланки'
     case 'review':
       return 'Начать разбор'
+    case 'recap':
+      return 'Показать ответ'
     case 'reveal':
-      if (g.index + 1 < g.count) return 'Следующий ответ'
+      if (g.index + 1 < g.count) return 'Следующий вопрос'
       return g.show_totals || g.show_round_scores ? 'Показать таблицу' : 'Завершить раунд'
     case 'table':
       return g.round + 1 < g.rounds ? 'Следующий раунд' : 'Завершить игру'
@@ -355,6 +357,7 @@ export function Controls({ g, execute, busy }: { g: Game; execute: Execute; busy
     if (confirm('Закрыть все бланки и перейти к проверке ответов?')) cmd('close')
   }
   const label = nextLabel(g)
+  const repeat = g.phase === 'review' || (g.phase === 'reveal' && g.index + 1 < g.count)
   return (
     <section className="q-controls" aria-label="Пульт ведущего">
       {g.phase === 'intro' && rates.length > 0 && (
@@ -425,10 +428,19 @@ export function Controls({ g, execute, busy }: { g: Game; execute: Execute; busy
           disabled={
             busy || changed || g.paused_at !== null || (g.phase === 'lobby' && !g.teams.length)
           }
-          onClick={() => (label === 'Закрыть бланки' ? close() : cmd('next'))}
+          onClick={() => (label === 'Закрыть бланки' ? close() : cmd(repeat ? 'recap' : 'next'))}
         >
           {label}
         </Button>
+        {repeat && (
+          <Button
+            className="secondary"
+            disabled={busy || g.paused_at !== null}
+            onClick={() => cmd('next')}
+          >
+            Сразу к ответу
+          </Button>
+        )}
         {(playing || g.deadline !== null) && (
           <Button
             disabled={busy}

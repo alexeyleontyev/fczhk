@@ -40,6 +40,7 @@ class Control(Version):
         "close",
         "cancel",
         "present",
+        "recap",
         "show_scores",
         "hide_scores",
         "show_round_scores",
@@ -343,6 +344,8 @@ class Run:
             self.close()
         elif phase == "review":
             self.change("reveal", index=0)
+        elif phase == "recap":
+            self.change("reveal", index=s["index"])
         elif phase == "reveal":
             if s["index"] + 1 < len(self.questions):
                 self.change("reveal", index=s["index"] + 1)
@@ -381,6 +384,15 @@ class Run:
             s["round_scores"] = action == "show_round_scores"
             flag_modified(self.game, "state")
             self.game.version += 1
+        elif action == "recap" and not paused:
+            # Closed sheets, original question media, no autoplay or answer timer.
+            if s["phase"] == "review":
+                question = 0
+            elif s["phase"] == "reveal" and s["index"] + 1 < len(self.questions):
+                question = s["index"] + 1
+            else:
+                conflict()
+            self.change("recap", index=question, presented=question)
         elif action == "next" and not paused:
             self.next()
         elif s["phase"] not in ("play", "extra") and (
@@ -466,7 +478,7 @@ class Run:
         self.rights.require_host()
         s = self.s
         if self.game.version != cmd.version or (
-            s["phase"] not in ("play", "extra", "reveal") and not self.round_video()
+            s["phase"] not in ("play", "extra", "recap", "reveal") and not self.round_video()
         ):
             conflict()
         if not any(
@@ -518,6 +530,7 @@ class Run:
         return (
             phase in ("table", "finished")
             or (host and phase in ("review", "reveal"))
+            or (phase == "recap" and index < self.s["index"])
             or (phase == "reveal" and index <= self.s["index"])
         )
 
@@ -570,7 +583,7 @@ class Run:
             if t == own or (host and graded):
                 entries = deepcopy(sheet)
                 for i, entry in entries.items():
-                    if not (host or complete or (reveal and int(i) <= s["index"])):
+                    if not (host or self.revealed(int(i))):
                         entry.pop("score", None)
                 row["sheet"] = entries
             teams.append(row)
@@ -607,7 +620,11 @@ class Run:
             version=self.game.version,
             server_time=self.at,
             **({"round_video": clip} if clip else {}),
-            **{k: v for k, v in s.items() if video or k not in ("video", "board_scores")},
+            **{
+                k: v
+                for k, v in s.items()
+                if k != "round_scores" and (video or k not in ("video", "board_scores"))
+            },
             show_totals=checkpoint,
             show_round_scores=round_scores,
             teams=teams,
