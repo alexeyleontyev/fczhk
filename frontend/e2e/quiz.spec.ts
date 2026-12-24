@@ -271,8 +271,21 @@ test('private team quiz, captain sheet, independent board, reveal and final', as
     await host('Следующий ответ')
     await expect(board.locator('.q-board-item.correct')).toContainText('Хозяева')
     for (let i = 0; i < 3; i++) await host('Следующий ответ')
-    await host('Показать таблицу')
+    await host('Завершить раунд')
+    await expect(member.locator('.q-intermission')).toBeVisible()
+    await expect(board.locator('.q-intermission')).toBeVisible()
+    await expect(member.locator('.q-standing')).toHaveCount(0)
+    await expect(member.locator('.q-banner')).not.toContainText('Баллы')
+    await host('Общие очки на ТВ')
+    await expect(board.locator('.q-board-totals')).toContainText('Всего')
+    await expect(member.locator('.q-standing')).toHaveCount(0)
+    await host('Скрыть общие очки на ТВ')
+    await expect(board.locator('.q-intermission')).toBeVisible()
+    const roundScores = page.getByLabel('Показать игрокам очки за этот раунд после разбора')
+    await roundScores.click()
+    await expect(roundScores).toBeChecked()
     await expect(member.locator('.q-standing.winner')).toContainText('Легенды')
+    await expect(member.locator('.q-standing').first()).not.toContainText('Всего')
     await host('Следующий раунд')
     const commaRule = 'Верная +3 · Лишняя −2 · Пропущенная −2'
     const pricing = page.locator('.q-comma-scoring')
@@ -343,7 +356,7 @@ test('private team quiz, captain sheet, independent board, reveal and final', as
     await expect(member.getByText('Баллы за вопрос -1')).toBeVisible()
     await expect(board.locator('.q-solution .right')).toHaveCount(2)
     for (let i = 0; i < 3; i++) await host('Следующий ответ')
-    await host('Показать таблицу')
+    await host('Завершить раунд')
     await host('Следующий раунд')
     await host('Открыть раунд')
     await member.getByLabel(/Ставка · доступно/).fill('2')
@@ -539,7 +552,7 @@ test('timed comma round hides the key and carries negative scores through to the
     await expect(page.getByText('Баллы за вопрос -4')).toBeVisible()
     await control('next')
     await page.goto('/?screen=quiz-board')
-    await expect(page.locator('.q-standing.winner > *')).toHaveText(['1', 'Команда', '-4', '-4'])
+    await expect(page.locator('.q-standing.winner > *')).toHaveText(['1', 'Команда', '-4'])
   } finally {
     await control('cancel')
   }
@@ -642,6 +655,9 @@ test('music folder imports both stages, board plays the active clip and the remo
     await expect(sound).toHaveCount(0)
     await control('next')
     await expect(board.locator('.q-album')).toContainText('Солнце')
+    await expect(board.locator('.q-cover img')).toBeVisible()
+    await expect(board.getByLabel('Воспроизведение фрагмента')).toBeVisible()
+    await expect(board.locator('.q-air-bars')).toHaveCount(0)
     await expect(sound).toHaveAttribute('src', new RegExp(track.media[1].id))
     await expect(sound).toHaveJSProperty('paused', false)
   } finally {
@@ -762,6 +778,12 @@ test('uploaded video follows host controls on TV, phones play opted-in clips on 
     const tv = board.getByLabel('Видео на общем экране')
     const local = page.getByLabel('Видео ведущего')
     await expect(board.locator('.q-phase')).toHaveText('Вступление')
+    for (const screen of [page, board]) {
+      const video = screen.locator('.q-round-screen video')
+      await expect(video).toHaveJSProperty('videoWidth', 480)
+      const bounds = await video.boundingBox()
+      expect(Math.abs(bounds!.width - (bounds!.height * 16) / 9)).toBeLessThan(2)
+    }
     await expect(tv).toHaveJSProperty('paused', false)
     await expect(board.locator('.q-clock')).toHaveCount(0)
     await expect(phone.getByText('Правила раунда')).toBeVisible()
@@ -925,9 +947,14 @@ test('mobile quiz separates a passage, retries a broken image and reuses it only
     await control('next')
     await control('next')
     let requests = 0
+    let enlarged = 0
     await page.route('**/api/quiz/media/' + media.id + '?*', async (route) => {
       const params = new URL(route.request().url()).searchParams
       expect(params.get('game_id')).toBe(String(id))
+      if (params.get('size') === 'screen') {
+        enlarged++
+        return route.continue()
+      }
       expect(params.get('size')).toBe('phone')
       if (++requests === 1)
         return route.fulfill({ status: 200, contentType: 'image/webp', body: 'broken' })
@@ -957,6 +984,23 @@ test('mobile quiz separates a passage, retries a broken image and reuses it only
     await page.locator('.q-sheet .q-pick').nth(1).click()
     await expect(img).toBeVisible()
     expect(requests).toBe(2)
+    expect(enlarged).toBe(0)
+    const expand = page.getByRole('button', { name: 'Открыть изображение на весь экран' })
+    await expand.click()
+    const viewer = page.getByRole('dialog', { name: 'Иллюстрация на весь экран' })
+    await expect(viewer).toBeVisible()
+    await viewer.getByLabel('Увеличить').click()
+    await expect(viewer.getByLabel('Сбросить масштаб')).toHaveText('150%')
+    await viewer.getByLabel('Сбросить масштаб').click()
+    await viewer.locator('.q-viewer-frame').dblclick()
+    await expect(viewer.getByLabel('Сбросить масштаб')).toHaveText('250%')
+    await viewer.getByLabel('Закрыть изображение').click()
+    await expect(viewer).toHaveCount(0)
+    await expand.click()
+    await expect(viewer.getByLabel('Сбросить масштаб')).toHaveText('100%')
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+    expect(enlarged).toBe(1)
     await page.reload()
     await expect(img).toBeVisible()
     expect(requests).toBe(3)

@@ -343,13 +343,21 @@
 }
 .q-video {
   margin: 0.9rem 0;
-  background: #171813;
+  --video-limit: 48dvh;
   position: relative;
   overflow: hidden;
 }
+/* Bound both axes using the decoded frame ratio. The controls then fit the picture too. */
 .quiz .q-video video {
   width: 100%;
-  margin: 0;
+  height: auto;
+  max-width: calc(var(--video-limit) * var(--video-ratio, 1.777778));
+  max-height: var(--video-limit);
+  margin: 0 auto;
+}
+.quiz .q-video video:fullscreen {
+  max-width: none;
+  max-height: none;
 }
 .q-video-control {
   background: var(--paper);
@@ -540,7 +548,7 @@
 .q-solution .missed {
   color: #a65500;
 }
-.q-task:has(.q-illustrated) > img {
+.q-task:has(.q-illustrated) > .q-enlarge img {
   max-height: min(25dvh, 15rem);
 }
 .q-task .q-illustrated {
@@ -628,7 +636,7 @@
     font-size: 1.25rem;
     margin: 0.2rem 0;
   }
-  .q-task:has(.q-stakes) > img {
+  .q-task:has(.q-stakes) > .q-enlarge {
     margin-block: 0.45rem;
   }
   .q-actions.q-sheet[data-count='8'] {
@@ -978,7 +986,7 @@
   margin-bottom: 0.4rem;
 }
 .quiz .q-round-screen video {
-  max-height: 32dvh;
+  --video-limit: 32dvh;
 }
 .quiz .q-edit-body .q-grid {
   gap: 1rem;
@@ -1067,4 +1075,107 @@
 /* Otherwise the browser can anchor to the footer below a still-loading picture. */
 html:has(.q-player-task) {
   overflow-anchor: none;
+}
+
+.quiz section[data-one-score] .q-standing {
+  grid-template-columns: 2em minmax(0, 1fr) 4.5em;
+}
+.q-show-scores {
+  align-items: center;
+  margin-top: 0.6rem;
+}
+.q-show-scores small {
+  flex: 1 1 12rem;
+}
+
+.q-enlarge {
+  display: block;
+  position: relative;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+  border: none;
+  margin: 0.85rem auto;
+  max-width: 100%;
+}
+.quiz .q-enlarge img {
+  margin: 0 auto;
+}
+.q-enlarge svg {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  color: #fff;
+  background: #101210bb;
+  padding: 5px;
+  box-sizing: content-box;
+  border-radius: 6px;
+}
+html:has(.q-viewer[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+dialog.q-viewer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #10110f;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+.q-viewer-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+.quiz .q-viewer-frame img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  object-fit: contain;
+  pointer-events: none;
+}
+.q-viewer button {
+  display: grid;
+  place-items: center;
+  font: 600 1rem/1 system-ui;
+  font-variant-numeric: tabular-nums;
+  color: white;
+  padding: 0 0.65rem;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  min-width: 46px;
+  min-height: 46px;
+}
+.q-viewer button:disabled {
+  opacity: 0.42;
+}
+.q-viewer .q-viewer-close,
+.q-zoom {
+  position: absolute;
+  background: #282a28e6;
+  box-shadow: 0 0 0 1px #ffffff42;
+}
+.q-viewer .q-viewer-close {
+  top: calc(12px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+}
+.q-zoom {
+  display: flex;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  border-radius: 24px;
 }

@@ -23,7 +23,7 @@ export function BoardHeader({
   const timed = g && (g.deadline !== null || g.limit !== null || g.paused_at !== null)
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
-  }, [g?.id, g?.phase, g?.round, g?.index, g?.presented])
+  }, [g?.id, g?.phase, g?.round, g?.index, g?.presented, g?.board_scores])
   return (
     <div className="q-masthead" data-phase={g?.phase}>
       <div className="q-nameplate">
@@ -177,7 +177,7 @@ export function BoardQuestion({ g }: { g: Game }) {
     q.kind === 'text' && oneVideo && (!reveal || (q.media[0].on_answer && !q.explanation))
   const music =
     q.kind === 'parts' && q.items.length === 2 && q.media.some((m) => m.mime.startsWith('audio/'))
-  const cover = music && reveal && q.media.find((m) => m.mime.startsWith('image/'))
+  const cover = music && reveal && q.solution && q.media.find((m) => m.mime.startsWith('image/'))
   const question = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const content = question.current!
@@ -201,32 +201,35 @@ export function BoardQuestion({ g }: { g: Game }) {
       content.removeEventListener('load', fit, true)
       content.removeEventListener('loadedmetadata', fit, true)
     }
-  }, [g.phase, index, g.paused_at])
+  }, [g.phase, index, g.paused_at, g.board_scores])
   return (
     <>
       <section
         ref={question}
         className={film ? 'q-board-question q-film' : 'q-board-question'}
         data-video-choice={videoChoice || undefined}
+        data-album={cover ? true : undefined}
         data-images={pictures ? q.media.length : undefined}
         data-reading={prompt.length > 300 || undefined}
       >
         <div className="q-board-meta">
           <strong>
-            {film && reveal ? 'Ответ' : 'Вопрос'} {index + 1} из {g.count}
+            {(film || cover) && reveal ? 'Ответ' : 'Вопрос'} {index + 1} из {g.count}
           </strong>
           {film && <h2>{reveal ? q.solution?.[0] : q.prompt}</h2>}
           <span>{rubric(q)}</span>
         </div>
         {film ? null : cover && q.solution ? (
-          <div className="q-album">
-            <Attachment key={cover.id} media={cover} game={g.id} board />
-            <div>
-              <strong>{q.solution[0]}</strong>
+          <>
+            <div className="q-cover">
+              <Attachment key={cover.id} media={cover} game={g.id} board />
+            </div>
+            <div className="q-album">
               <h2 className="q-prompt">{q.solution[1]}</h2>
+              <strong>{q.solution[0]}</strong>
               {q.explanation && <p>{q.explanation}</p>}
             </div>
-          </div>
+          </>
         ) : (
           <Prompt q={q} text={prompt} board />
         )}

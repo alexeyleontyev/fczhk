@@ -890,6 +890,25 @@ function Editor({
                 />
               </div>
             </details>
+            <label className="q-check">
+              <input
+                type="checkbox"
+                disabled={ri === def.rounds.length - 1}
+                checked={ri === def.rounds.length - 1 || (r.show_totals ?? [4, 8].includes(ri + 1))}
+                onChange={(e) => update({ show_totals: e.target.checked })}
+              />
+              {ri === def.rounds.length - 1
+                ? 'В финале всегда показываем общие очки'
+                : 'Показать игрокам общие очки после раунда'}
+            </label>
+            <label className="q-check">
+              <input
+                type="checkbox"
+                checked={r.show_round_scores ?? false}
+                onChange={(e) => update({ show_round_scores: e.target.checked })}
+              />
+              Показать игрокам очки за этот раунд
+            </label>
             {timed && (
               <label className="q-check">
                 <input

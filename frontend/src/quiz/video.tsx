@@ -207,6 +207,10 @@ export function VideoPlayer({ media, game, execute, busy, playerGameId }: Props)
         autoPlay={personal && !audio}
         muted={host || (personal && !audio)}
         onLoadedMetadata={(event) => {
+          const el = event.currentTarget
+          if (el instanceof HTMLVideoElement && el.videoHeight) {
+            el.style.setProperty('--video-ratio', String(el.videoWidth / el.videoHeight))
+          }
           setReady(true)
           if (personal) event.currentTarget.scrollIntoView({ block: 'center' })
         }}
@@ -240,17 +244,25 @@ export function VideoPlayer({ media, game, execute, busy, playerGameId }: Props)
               {stamp(position)} / {stamp(Number.isFinite(duration) ? duration : 0)}
             </span>
           </div>
-          <div className="q-air-bars" aria-hidden="true">
-            {Array.from({ length: 72 }, (_, n) => (
-              <i
-                key={n}
-                style={{
-                  height: 14 + Math.abs(Math.sin(n * 0.27) * Math.cos(n * 0.85)) * 86 + '%',
-                  opacity: duration > 0 && n / 72 < position / duration ? 1 : 0.35,
-                }}
-              />
-            ))}
-          </div>
+          {game.phase === 'reveal' ? (
+            <progress
+              aria-label="Воспроизведение фрагмента"
+              max={Number.isFinite(duration) && duration > 0 ? duration : 1}
+              value={position}
+            />
+          ) : (
+            <div className="q-air-bars" aria-hidden="true">
+              {Array.from({ length: 72 }, (_, n) => (
+                <i
+                  key={n}
+                  style={{
+                    height: 14 + Math.abs(Math.sin(n * 0.27) * Math.cos(n * 0.85)) * 86 + '%',
+                    opacity: duration > 0 && n / 72 < position / duration ? 1 : 0.35,
+                  }}
+                />
+              ))}
+            </div>
+          )}
         </div>
       )}
       {blocked && (

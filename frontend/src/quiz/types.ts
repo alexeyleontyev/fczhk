@@ -65,6 +65,8 @@ export type Round = {
   intro_seconds: number
   reveal_seconds: number
   break_seconds: number
+  show_totals?: boolean
+  show_round_scores?: boolean
   questions: Editable[]
 }
 export type Definition = { title: string; individual: boolean; rounds: Round[] }
@@ -76,8 +78,9 @@ export type Team = {
   members: { id: number; alias: string }[]
   filled: number
   sheet?: Record<number, Answer>
-  score: number
-  place: number
+  score?: number
+  place?: number
+  wager_budget?: number
   round_score?: number
 }
 export type Game = {
@@ -97,6 +100,9 @@ export type Game = {
   paused_at: number | null
   teams: Team[]
   rounds: number
+  show_totals: boolean
+  show_round_scores: boolean
+  board_scores?: boolean
   round: number
   index: number
   seconds: number

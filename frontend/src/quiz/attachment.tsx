@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { imageBlob, sessionVersion } from '../api'
 import { Button } from '../ui'
+import { Maximize2 } from 'lucide-react'
+import { PictureViewer } from './picture-viewer'
 import type { Media, Screen } from './types'
 
 // Only compressed blobs live here. Each mounted image owns and releases its URL.
@@ -53,10 +55,12 @@ export function Attachment({
   media,
   game,
   board = false,
+  zoomable = false,
 }: {
   media: Media
   game?: number
   board?: boolean
+  zoomable?: boolean
 }) {
   const picture = media.mime.startsWith('image/')
   const cache = useContext(Cache)
@@ -110,8 +114,8 @@ export function Attachment({
         <small>{picture ? 'Загружаем изображение…' : 'Загружаем файл…'}</small>
       </div>
     )
-  if (picture)
-    return (
+  if (picture) {
+    const preview = (
       <img
         src={url}
         alt="Иллюстрация к вопросу"
@@ -121,5 +125,65 @@ export function Attachment({
         }}
       />
     )
+    return zoomable ? (
+      <Expandable key={url} path={path} url={url}>
+        {preview}
+      </Expandable>
+    ) : (
+      preview
+    )
+  }
   return <audio controls src={url} />
+}
+
+function Expandable({ path, url, children }: { path: string; url: string; children: ReactNode }) {
+  const [open, show] = useState(false)
+  const [large, setLarge] = useState('')
+  const cache = useContext(Cache)
+  useEffect(() => {
+    if (!open || !path.includes('size=phone')) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const full = path.replace('size=phone', 'size=screen')
+    let tmp = ''
+    async function upgrade() {
+      const blob = cache?.get(full) ?? (await imageBlob(full, signal))
+      if (signal.aborted || !blob.type.startsWith('image/')) return
+      const image = new Image()
+      tmp = URL.createObjectURL(blob)
+      image.src = tmp
+      await image.decode()
+      if (signal.aborted) return
+      cache?.put(full, blob)
+      setLarge(tmp)
+    }
+    // The local preview remains usable even on a failed or slow high-res request.
+    void upgrade().catch(() => cache?.remove(full))
+    return () => {
+      controller.abort()
+      if (tmp) URL.revokeObjectURL(tmp)
+    }
+  }, [open, cache, path])
+  return (
+    <>
+      <button
+        type="button"
+        className="q-enlarge"
+        aria-label="Открыть изображение на весь экран"
+        onClick={() => show(true)}
+      >
+        {children}
+        <Maximize2 size={18} aria-hidden="true" />
+      </button>
+      {open && (
+        <PictureViewer
+          url={large || url}
+          close={() => {
+            show(false)
+            setLarge('')
+          }}
+        />
+      )}
+    </>
+  )
 }

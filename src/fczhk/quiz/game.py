@@ -31,7 +31,20 @@ class TeamEdit(Payload):
 
 
 class Control(Version):
-    action: Literal["next", "pause", "resume", "add", "set", "close", "cancel", "present"]
+    action: Literal[
+        "next",
+        "pause",
+        "resume",
+        "add",
+        "set",
+        "close",
+        "cancel",
+        "present",
+        "show_scores",
+        "hide_scores",
+        "show_round_scores",
+        "hide_round_scores",
+    ]
     question: int = Field(default=0, ge=0)
     seconds: int = Field(default=0, ge=-14400, le=14400)
     timer: Literal["deadline", "limit"] = "deadline"
@@ -228,6 +241,9 @@ class Run:
 
     def change(self, phase, **updates):
         self.s.pop("video", None)
+        self.s.pop("board_scores", None)
+        if phase == "intro":
+            self.s.pop("round_scores", None)
         self.s.update(phase=phase, deadline=None, limit=None, paused_at=None)
         self.s.update(updates)
         clip = self.round_video()
@@ -351,6 +367,20 @@ class Run:
         if action == "cancel":
             self.change("cancelled")
             self.game.slot = None
+        elif action in ("show_scores", "hide_scores"):
+            # Presentation only. Leave timers, media, scoring and player sheets untouched.
+            if action == "show_scores":
+                s["board_scores"] = True
+            else:
+                s.pop("board_scores", None)
+            flag_modified(self.game, "state")
+            self.game.version += 1
+        elif action in ("show_round_scores", "hide_round_scores"):
+            if s["phase"] == "lobby":
+                conflict()
+            s["round_scores"] = action == "show_round_scores"
+            flag_modified(self.game, "state")
+            self.game.version += 1
         elif action == "next" and not paused:
             self.next()
         elif s["phase"] not in ("play", "extra") and (
@@ -362,6 +392,7 @@ class Run:
         else:
             if action == "present" and cmd.question <= s["index"]:
                 self.s.pop("video", None)
+                s.pop("board_scores", None)
                 s["presented"] = cmd.question
             elif action == "pause" and not paused:
                 s["paused_at"] = self.at
@@ -504,6 +535,18 @@ class Run:
         reveal = phase == "reveal"
         complete = phase in ("table", "finished")
         graded = complete or reveal or phase == "review"
+        completed = s["round"] + int(complete)
+        # Existing snapshots lack the optional per-round override. Always publish the final.
+        checkpoint = s["round"] + 1 == len(self.rounds) or self.current.get(
+            "show_totals", s["round"] + 1 in (4, 8)
+        )
+        board_scores = video and s.get("board_scores", False)
+        totals = host or board_scores or (complete and checkpoint)
+        round_scores = s.get("round_scores", self.current.get("show_round_scores", False))
+        publish_round = complete and (host or round_scores)
+        wager = phase in ("play", "extra") and any(
+            q["kind"] == "wager" for q in self.visible_questions()
+        )
         teams = []
         ids = [p for t in self.teams for p in t.members]
         names = dict(
@@ -516,10 +559,13 @@ class Run:
                 name=t.name,
                 captain=t.captain,
                 members=[dict(id=p, alias=names.get(p, "Игрок")) for p in t.members],
-                score=total(t, s["round"] + int(complete)),
                 filled=sum(any(a["value"]) for a in sheet.values()),
             )
-            if complete:
+            if totals:
+                row["score"] = total(t, completed)
+            if wager and t == own:
+                row["wager_budget"] = max(0, total(t, s["round"]))
+            if publish_round:
                 row["round_score"] = sum(a["score"] for a in sheet.values())
             if t == own or (host and graded):
                 entries = deepcopy(sheet)
@@ -528,11 +574,13 @@ class Run:
                         entry.pop("score", None)
                 row["sheet"] = entries
             teams.append(row)
-        teams.sort(key=lambda t: -t["score"])
-        for i, t in enumerate(teams):
-            t["place"] = (
-                i + 1 if not i or teams[i - 1]["score"] != t["score"] else teams[i - 1]["place"]
-            )
+        # Do not leak a hidden ranking through the order of the rows.
+        if publish_round or totals:
+            metric = "score" if totals else "round_score"
+            teams.sort(key=lambda t: -t[metric])
+            for i, t in enumerate(teams):
+                previous = teams[i - 1]
+                t["place"] = i + 1 if not i or previous[metric] != t[metric] else previous["place"]
         # Publish only the rates during the intro. Counts for the preview are host-only.
         rates = []
         if phase == "intro":
@@ -559,7 +607,9 @@ class Run:
             version=self.game.version,
             server_time=self.at,
             **({"round_video": clip} if clip else {}),
-            **{k: v for k, v in s.items() if video or k != "video"},
+            **{k: v for k, v in s.items() if video or k not in ("video", "board_scores")},
+            show_totals=checkpoint,
+            show_round_scores=round_scores,
             teams=teams,
             rounds=len(self.rounds),
             round_title=self.current["title"] if phase != "lobby" else "",

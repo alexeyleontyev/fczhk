@@ -118,22 +118,38 @@ function CommaIntro({ g }: { g: Game }) {
   )
 }
 
-function Table({ g }: { g: Game }) {
+function Table({ g, overlay = false }: { g: Game; overlay?: boolean }) {
+  const totals = overlay || g.teams.some((t) => t.score !== undefined)
+  const round = g.teams.some((t) => t.round_score !== undefined)
+  if (!round && !totals) return <h2 className="q-intermission">Раунд «{g.round_title}» завершён</h2>
+  const completed = g.round + Number(g.phase === 'table' || g.phase === 'finished')
+  const title =
+    g.phase === 'finished'
+      ? 'Итоги игры'
+      : overlay
+        ? completed
+          ? 'Общие очки после ' + completed + '-го раунда'
+          : 'Общие очки до первого итога'
+        : (totals ? 'После раунда «' : 'Результаты раунда «') + g.round_title + '»'
   return (
-    <section>
-      <h2>{g.phase === 'finished' ? 'Итоги игры' : 'После раунда «' + g.round_title + '»'}</h2>
+    <section
+      className={overlay ? 'q-board-totals' : undefined}
+      data-one-score={!round || !totals || undefined}
+    >
+      <h2>{title}</h2>
+      {!g.teams.length && <p>Пока нет команд</p>}
       <div className="q-standing">
         <span>№</span>
         <span>{g.individual ? 'Игрок' : 'Команда'}</span>
-        <span>Раунд</span>
-        <span>Всего</span>
+        {round && <span>Раунд</span>}
+        {totals && <span>Всего</span>}
       </div>
       {g.teams.map((t) => (
         <div key={t.id} className={'q-standing ' + (t.place === 1 ? 'winner' : '')}>
           <strong>{t.place}</strong>
           <strong>{t.name}</strong>
-          <span>{signed(t.round_score || 0)}</span>
-          <strong>{t.score}</strong>
+          {t.round_score !== undefined && <span>{signed(t.round_score)}</span>}
+          {totals && <strong>{t.score}</strong>}
         </div>
       ))}
     </section>
@@ -304,7 +320,16 @@ function Live({
   if (!game) return <p role="status">{connection || 'Загружаем игру…'}</p>
   const g = game
   const clip = g.round_video
-  const phaseLabel = clip ? (g.phase === 'intro' ? 'Вступление' : 'Завершение') : phases[g.phase]
+  const phaseLabel =
+    board && g.board_scores
+      ? 'Общий зачёт'
+      : clip
+        ? g.phase === 'intro'
+          ? 'Вступление'
+          : 'Завершение'
+        : g.phase === 'table' && !host && !g.show_round_scores && !g.show_totals
+          ? 'Перерыв'
+          : phases[g.phase]
   const team = g.teams.find((t) => t.members.some((p) => p.id === me.id))
   const invite = g.invite || location.origin + '/?screen=quiz'
   const lobby = g.phase === 'lobby',
@@ -334,7 +359,6 @@ function Live({
                     : ''}
                 </>
               )}
-              {team && !lobby && !host && <> · Баллы {team.score}</>}
             </div>
           </div>
           <Clock g={g} />
@@ -429,7 +453,7 @@ function Live({
             </p>
           </section>
         ))}
-      {table && <Table g={g} />}
+      {board && g.board_scores ? <Table g={g} overlay /> : table && <Table g={g} />}
       {!lobby &&
         !table &&
         g.phase !== 'intro' &&

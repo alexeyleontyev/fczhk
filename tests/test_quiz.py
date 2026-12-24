@@ -28,10 +28,10 @@ def start(call, definition, role="admin", testing=False):
     return "/quiz/games/" + str(game["id"])
 
 
-def control(call, url, action="next", **kwargs):
+def control(call, url, action="next", *, display="player", **kwargs):
     version = call("GET", url)["version"]
     call("POST", url + "/control", dict(action=action, version=version, **kwargs))
-    return call("GET", url)
+    return call("GET", url + "?display=" + display)
 
 
 def test_hidden_quiz_covers_every_route_and_rejects_stale_roles(env, call, tmp_path):
@@ -266,7 +266,7 @@ def test_comma_slots_restrict_answers_and_keep_the_key_private(call):
     reveal = control(call, url)
     assert reveal["questions"][0]["solution"] == ["2", "5"]
     assert reveal["teams"][0]["sheet"]["0"]["score"] == -1
-    assert control(call, url)["teams"][0]["round_score"] == -1
+    assert control(call, url, display="host")["teams"][0]["round_score"] == -1
 
 
 def test_missed_commas_only_penalize_opened_questions(call):
@@ -341,7 +341,7 @@ def test_host_edits_comma_rates_only_during_intro_without_leaking_keys(env, call
     call("PUT", url + "/answer", dict(round=0, question=0, value=["1", "2"], revision=0))
     control(call, url, "close")
     assert control(call, url)["teams"][0]["sheet"]["0"]["score"] == 1
-    assert control(call, url)["teams"][0]["round_score"] == 1
+    assert control(call, url, display="host")["teams"][0]["round_score"] == 1
     control(call, url)
     original = call("GET", "/quiz/templates/1")["definition"]["rounds"][0]["questions"][0]
     assert original["points"] == original["penalty"] == original["missed_penalty"] == 1
@@ -384,7 +384,7 @@ def test_timed_commas_reveal_only_rates_and_close_at_three_minutes(call, monkeyp
     assert review["phase"] == "review" and "solution" not in review["questions"][0]
     call("PUT", url + "/answer", dict(body, value=[]), "player", 409)
     control(call, url)
-    table = control(call, url)["teams"]
+    table = control(call, url, display="host")["teams"]
     assert [(t["round_score"], t["score"]) for t in table] == [(6, 6), (-2, -2)]
     assert control(call, url)["teams"][1]["score"] == -2
 
@@ -415,7 +415,7 @@ def test_negative_comma_score_reduces_total_and_next_wager(call):
     call("PUT", url + "/answer", dict(round=0, question=0, value=["да"], revision=0))
     control(call, url, "close")
     control(call, url)
-    assert control(call, url)["teams"][0]["score"] == 5
+    assert control(call, url, display="host")["teams"][0]["score"] == 5
     control(call, url)
     control(call, url)
     call("PUT", url + "/answer", dict(round=1, question=0, value=["1", "2", "3", "4"], revision=0))
@@ -427,16 +427,18 @@ def test_negative_comma_score_reduces_total_and_next_wager(call):
         dict(question=0, score=-4, team_ids=[1], version=review["version"]),
     )
     assert control(call, url)["teams"][0]["sheet"]["0"]["score"] == -4
-    table = control(call, url)["teams"][0]
+    table = control(call, url, display="host")["teams"][0]
     assert (table["round_score"], table["score"]) == (-4, 1)
     control(call, url)
     control(call, url)
+    player = call("GET", url)["teams"][0]
+    assert "score" not in player and player["wager_budget"] == 1
     bet = dict(round=2, question=0, value=["нет"], revision=0)
     call("PUT", url + "/answer", dict(bet, stake=2), expected=400)
     call("PUT", url + "/answer", dict(bet, stake=1))
     control(call, url, "close")
     control(call, url)
-    assert control(call, url)["teams"][0]["round_score"] == -1
+    assert control(call, url, display="host")["teams"][0]["round_score"] == -1
     assert control(call, url)["teams"][0]["score"] == 0
 
 
@@ -459,7 +461,7 @@ def test_multiple_comma_texts_sum_signed_scores_after_corrections(call):
     call("POST", url + "/score", dict(version=review["version"], question=0, score=1, team_ids=[1]))
     control(call, url)
     control(call, url)
-    table = control(call, url)["teams"][0]
+    table = control(call, url, display="host")["teams"][0]
     assert (table["round_score"], table["score"]) == (-1, -1)
 
 
@@ -1061,7 +1063,7 @@ def test_fixed_stakes_on_each_prediction(call):
     assert [sheet[str(i)]["score"] for i in range(6)] == [4, 6, -2, -4, 0, 0]
     for i in range(6):
         assert control(call, url)["index"] == i
-    assert control(call, url)["teams"][0]["round_score"] == 4
+    assert control(call, url, display="host")["teams"][0]["round_score"] == 4
 
 
 def test_fixed_stakes_do_not_reserve_or_require_wager_balance(call):
@@ -1082,7 +1084,7 @@ def test_fixed_stakes_do_not_reserve_or_require_wager_balance(call):
     call("PUT", url + "/answer", bet)
     control(call, url, "close")
     control(call, url)
-    assert control(call, url)["teams"][0]["score"] == 4
+    assert control(call, url, display="host")["teams"][0]["score"] == 4
     control(call, url)
     control(call, url)
     call("PUT", url + "/answer", dict(bet, round=1, value=["Б"], stake=4))
@@ -1133,7 +1135,7 @@ def test_individual_nearest_tie_and_wager_limit(call):
     call("PUT", url + "/answer", {**a, "value": ["5.5"]}, "player")
     control(call, url)
     control(call, url)
-    table = control(call, url)
+    table = control(call, url, display="host")
     assert [(t["score"], t["place"]) for t in table["teams"]] == [(3, 1), (3, 1)]
     control(call, url)
     control(call, url)
@@ -1278,3 +1280,119 @@ def test_quiz_watch_releases_transaction_and_checks_access_again(env, call):
         permissions(call, "hidden")
         control(call, url)
         assert future.result(timeout=2)["detail"] == "Не найдено"
+
+
+def test_score_visibility_by_round_and_tv_override(call):
+    permissions(call, "public")
+    url = start(
+        call,
+        dict(
+            title="Кубок",
+            rounds=[
+                dict(
+                    title=str(i),
+                    extra=0,
+                    seconds=300,
+                    questions=[dict(prompt="Вопрос", solution=["да"])],
+                )
+                for i in range(1, 11)
+            ],
+        ),
+    )
+    for role in ("admin", "player"):
+        call("POST", url + "/teams", dict(action="create", name=role), role)
+
+    def view(display="player", role="player"):
+        return call("GET", url + "?display=" + display, role=role)
+
+    def hidden(g):
+        assert [t["id"] for t in g["teams"]] == [1, 2]
+        assert all(
+            not {"score", "place", "round_score", "wager_budget"}.intersection(t)
+            for t in g["teams"]
+        )
+
+    for n in range(1, 11):
+        intro = control(call, url)
+        assert intro["show_totals"] is (n in (4, 8, 10))
+        assert not intro["show_round_scores"]
+        hidden(intro)
+        play = control(call, url)
+        if n == 2:
+            for cmd in ("show_scores", "hide_scores", "show_round_scores", "hide_round_scores"):
+                call(
+                    "POST",
+                    url + "/control",
+                    dict(action=cmd, version=play["version"]),
+                    "player",
+                    403,
+                )
+            tv = control(call, url, "show_scores", display="board")
+            assert tv["board_scores"] and tv["deadline"] == play["deadline"]
+            assert [(t["id"], t["score"]) for t in tv["teams"]] == [(2, 1), (1, 0)]
+            assert all("round_score" not in t for t in tv["teams"])
+            assert view("host", "admin")["board_scores"]
+            hidden(view())
+            hidden(view("board"))
+            assert "board_scores" not in view()
+            hidden(control(call, url, "hide_scores", display="board"))
+            control(call, url, "pause")
+            paused = control(call, url, "show_scores", display="board")
+            assert paused["paused_at"] and paused["phase"] == "play"
+            control(call, url, "resume")
+        call(
+            "PUT",
+            url + "/answer",
+            dict(round=n - 1, question=0, value=["да"], revision=0),
+            "player",
+        )
+        control(call, url, "close")
+        if n == 2:
+            assert "board_scores" not in view("board", "admin")
+            # The round under review does not contribute to a TV override.
+            assert control(call, url, "show_scores", display="board")["teams"][0]["score"] == 1
+        reveal = control(call, url)
+        hidden(reveal)
+        assert view()["teams"][1]["sheet"]["0"]["score"] == 1
+        control(call, url)
+        assert view("host", "admin")["teams"][0]["round_score"] == 1
+        for g in [view(), view("board", "admin")]:
+            if n in (4, 8, 10):
+                assert [t["score"] for t in g["teams"]] == [n, 0]
+                assert all("round_score" not in t for t in g["teams"])
+            else:
+                hidden(g)
+        if n in (3, 4):
+            control(call, url, "show_round_scores")
+            for g in [view(), view("board", "admin")]:
+                assert [(t["round_score"], t["place"]) for t in g["teams"]] == [(1, 1), (0, 2)]
+                assert ("score" in g["teams"][0]) is (n == 4)
+            if n == 3:
+                control(call, url, "hide_round_scores")
+                hidden(view())
+    final = control(call, url)
+    assert final["phase"] == "finished" and final["teams"][0]["score"] == 10
+    assert "round_score" not in final["teams"][0]
+
+
+def test_score_settings_override_defaults_but_final_is_always_public_to_players(call):
+    rounds = [
+        dict(
+            title=str(i),
+            questions=[dict(prompt="Кто?", solution=["я"])],
+            extra=0,
+            show_totals=i == 1,
+            show_round_scores=i == 2,
+        )
+        for i in range(1, 6)
+    ]
+    url = start(call, dict(title="Игра", rounds=rounds))
+    call("POST", url + "/teams", dict(action="create", name="Команда"))
+    for n in range(1, 6):
+        for phase in ("intro", "play", "review", "reveal", "table"):
+            g = control(call, url)
+            assert g["phase"] == phase
+        t = g["teams"][0]
+        assert ("score" in t) is (n in (1, 5))
+        assert ("round_score" in t) is (n == 2)
+        assert ("place" in t) is (n in (1, 2, 5))

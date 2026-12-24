@@ -1,6 +1,6 @@
 import { Prompt } from './prompt'
 import { useEffect, useState } from 'react'
-import { CircleCheck } from 'lucide-react'
+import { CircleCheck, Monitor } from 'lucide-react'
 import { fetchJson as api } from '../api'
 import { Button } from '../ui'
 import type { Player } from '../types'
@@ -326,7 +326,8 @@ function nextLabel(g: Game) {
     case 'review':
       return 'Начать разбор'
     case 'reveal':
-      return g.index + 1 < g.count ? 'Следующий ответ' : 'Показать таблицу'
+      if (g.index + 1 < g.count) return 'Следующий ответ'
+      return g.show_totals || g.show_round_scores ? 'Показать таблицу' : 'Завершить раунд'
     case 'table':
       return g.round + 1 < g.rounds ? 'Следующий раунд' : 'Завершить игру'
     default:
@@ -443,6 +444,35 @@ export function Controls({ g, execute, busy }: { g: Game; execute: Execute; busy
           </Button>
         )}
       </div>
+      {g.phase !== 'lobby' && (
+        <label className="q-check">
+          <input
+            type="checkbox"
+            checked={g.show_round_scores}
+            disabled={busy}
+            onChange={(e) => cmd(e.target.checked ? 'show_round_scores' : 'hide_round_scores')}
+          />
+          Показать игрокам очки за этот раунд после разбора
+        </label>
+      )}
+      {!(g.phase === 'table' && g.show_totals) && (
+        <div className="q-actions q-show-scores">
+          <Button
+            className={g.board_scores ? 'compact' : 'secondary compact'}
+            disabled={busy}
+            onClick={() => cmd(g.board_scores ? 'hide_scores' : 'show_scores')}
+          >
+            <Monitor size={16} />
+            {g.board_scores ? 'Скрыть общие очки на ТВ' : 'Общие очки на ТВ'}
+          </Button>
+          {g.board_scores && (
+            <small role="status">
+              Только на ТВ · За завершённые раунды
+              {playing && g.paused_at === null && (g.deadline || g.limit) ? ' · Таймер идёт' : ''}
+            </small>
+          )}
+        </div>
+      )}
       {g[target] !== null && (
         <div className="q-actions">
           {g.deadline && g.limit && (

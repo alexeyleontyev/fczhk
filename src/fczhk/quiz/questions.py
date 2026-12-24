@@ -172,6 +172,8 @@ class Round(Payload):
     reveal_seconds: int = Field(default=0, ge=0, le=3600, strict=True)
     break_seconds: int = Field(default=0, ge=0, le=3600, strict=True)
     auto: bool = False
+    show_round_scores: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
+    show_totals: bool | None = Field(default=None, strict=True, exclude_if=lambda v: v is None)
     questions: list[Question] = Field(min_length=1, max_length=50)
 
     @model_validator(mode="after")

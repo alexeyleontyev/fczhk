@@ -479,7 +479,7 @@ export function Task({ q, game }: { q: Question; game: number }) {
       {q.media
         .filter((m) => m.mime.startsWith('image/'))
         .map((m) => (
-          <Attachment key={m.id} media={m} game={game} />
+          <Attachment key={m.id} media={m} game={game} zoomable />
         ))}
     </>
   )
@@ -520,7 +520,7 @@ export function Sheet({
     entry = sheet[i] || blank
   const max = Math.max(
     0,
-    (team?.score || 0) -
+    (team?.wager_budget ?? 0) -
       Object.entries(sheet).reduce(
         (s, [id, a]) => s + (+id !== i && g.questions[+id]?.kind === 'wager' ? a.stake : 0),
         0,
