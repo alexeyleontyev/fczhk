@@ -505,15 +505,16 @@ export function Sheet({
   const active = g.presented
   const i = reveal ? g.index : Math.min(chosen ?? active, g.questions.length - 1)
   const task = useRef<HTMLElement>(null)
+  const picker = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     // The timer and manual question picker remain reachable. A late picture
     // must not move the instruction back above the top of the viewport.
     const element = task.current
     if (!element) return
     const top = element.getBoundingClientRect().top
-    if (top < 12 || top > window.innerHeight * 0.4) {
-      window.scrollTo({ top: Math.max(0, window.scrollY + top - 128), behavior: 'instant' })
-    }
+    const start = picker.current?.getBoundingClientRect().top ?? top
+    const offset = Math.max(start - 12, top - window.innerHeight * 0.3)
+    window.scrollTo({ top: Math.max(0, window.scrollY + offset), behavior: 'instant' })
   }, [g.round, i, reveal])
   const q = g.questions[i],
     entry = sheet[i] || blank
@@ -529,7 +530,7 @@ export function Sheet({
   return (
     <>
       {!reveal && (
-        <div className="q-actions q-sheet" data-count={g.count}>
+        <div ref={picker} className="q-actions q-sheet" data-count={g.count}>
           {Array.from({ length: g.count }, (_, n) => (
             <button
               key={n}

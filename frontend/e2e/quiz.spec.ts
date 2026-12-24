@@ -884,6 +884,7 @@ test('mobile quiz separates a passage, retries a broken image and reuses it only
       data: readFileSync('public/assets/club/crest.webp'),
     })
   ).json()
+  const passage = 'Начало ❶\n' + 'Строка длинного сообщения.\n'.repeat(12) + 'Конец ❷'
   const definition = {
     title: 'Проверка картинок',
     rounds: [
@@ -891,8 +892,14 @@ test('mobile quiz separates a passage, retries a broken image and reuses it only
         title: 'Раунд',
         mode: 'manual',
         questions: [
-          { kind: 'order', prompt: 'Вставьте знаки\nНачало ❶\nКонец ❷', solution: ['+', '−'] },
-          { prompt: 'Узнайте эмблему', solution: ['Команда'], media: [media] },
+          { kind: 'order', prompt: 'Вставьте знаки\n' + passage, solution: ['+', '−'] },
+          {
+            kind: 'single',
+            prompt: 'Узнайте эмблему',
+            solution: ['Команда'],
+            options: ['Команда', 'Город', 'Лига', 'Кубок'],
+            media: [media],
+          },
         ],
       },
     ],
@@ -931,14 +938,20 @@ test('mobile quiz separates a passage, retries a broken image and reuses it only
     await page.goto('/?screen=quiz')
     const task = page.locator('.q-player-task')
     await expect(task.locator('h2')).toHaveText('Вставьте знаки')
-    await expect(task.locator('blockquote')).toHaveText('Начало ❶\nКонец ❷')
+    await expect(task.locator('blockquote')).toHaveText(passage)
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
     await control('next')
     await task.getByRole('button', { name: 'Повторить загрузку' }).click()
     const img = task.locator('img')
     await expect(img).toBeVisible()
     await img.evaluate((el: HTMLImageElement) => el.decode())
-    expect((await task.locator('h2').boundingBox())!.y).toBeGreaterThanOrEqual(0)
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+    const y = (await task.locator('h2').boundingBox())!.y
+    expect(y).toBeGreaterThanOrEqual(0)
+    expect(y).toBeLessThan(320)
+    expect((await page.locator('.q-sheet').boundingBox())!.y).toBeGreaterThanOrEqual(0)
     await page.locator('.q-sheet .q-pick').nth(0).click()
     await expect(task.locator('blockquote')).toBeVisible()
     await page.locator('.q-sheet .q-pick').nth(1).click()

@@ -1064,7 +1064,7 @@
   font-size: clamp(1.25rem, 3vw, 1.65rem);
   line-height: 1.25;
 }
-.q-player-task {
+/* Otherwise the browser can anchor to the footer below a still-loading picture. */
+html:has(.q-player-task) {
   overflow-anchor: none;
-  scroll-margin-top: 1rem;
 }
