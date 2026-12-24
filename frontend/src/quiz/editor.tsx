@@ -1,5 +1,6 @@
 import { Attachment } from './attachment'
 import { Prompt } from './prompt'
+import { AnswerChat, HostNote } from './sheet'
 import { useEffect, useRef, useState } from 'react'
 import { fetchJson as api, uploadMedia } from '../api'
 import { Button } from '../ui'
@@ -298,6 +299,8 @@ function EditQuestion({
               prompt: q.prompt,
               media: q.media,
               explanation: q.explanation,
+              host_note: q.host_note,
+              answer_chat: q.answer_chat,
             })
           }
         >
@@ -410,6 +413,25 @@ function EditQuestion({
           maxLength={1500}
           value={q.explanation || ''}
           onChange={(e) => update({ explanation: e.target.value })}
+        />
+      </label>
+      <label>
+        Подсказка только ведущему
+        <textarea
+          rows={3}
+          maxLength={1500}
+          value={q.host_note || ''}
+          onChange={(e) => update({ host_note: e.target.value })}
+        />
+      </label>
+      <label>
+        Переписка для показа с ответом
+        <textarea
+          rows={2}
+          placeholder="Каждая реплика с новой строки"
+          maxLength={1500}
+          value={q.answer_chat || ''}
+          onChange={(e) => update({ answer_chat: e.target.value })}
         />
       </label>
       {paired && (
@@ -864,6 +886,19 @@ function Editor({
                 onChange={(extra) => update({ extra })}
               />
             </div>
+            <label>
+              Разбор ответов
+              <select
+                value={r.review_mode ?? 'optional'}
+                onChange={(e) => update({ review_mode: e.target.value as Round['review_mode'] })}
+              >
+                <option value="optional">Повтор по выбору ведущего</option>
+                <option value="repeat">Сначала вопрос, затем ответ по кнопке</option>
+                <option value="direct">Сразу ответ</option>
+                <option value="compare">Два фото рядом при ответе</option>
+                <option value="gradual">Открывать запятые по очереди</option>
+              </select>
+            </label>
             <details>
               <summary>Таймеры ведущего</summary>
               <p>Переходы между этапами ручные. Ноль отключает отсчёт.</p>
@@ -990,6 +1025,12 @@ function TemplatePreview({ definition, close }: { definition: Definition; close:
     setReveal(false)
   }
   const answerFiles = reveal && q?.media.some((m) => m.on_answer)
+  const compare =
+    reveal &&
+    round.review_mode === 'compare' &&
+    q?.media.length === 2 &&
+    q.media.every((m) => m.mime.startsWith('image/')) &&
+    q.media.filter((m) => m.on_answer).length === 1
   const options =
     q && (q.kind === 'order' || q.kind === 'pairs')
       ? [...q.solution, ...q.options].sort((a, b) => a.localeCompare(b, 'ru'))
@@ -1051,7 +1092,7 @@ function TemplatePreview({ definition, close }: { definition: Definition; close:
           </div>
           <Prompt q={q} />
           {q.media
-            .filter((m) => !!m.on_answer === answerFiles)
+            .filter((m) => compare || !!m.on_answer === answerFiles)
             .map((m, i) =>
               m.mime.startsWith('image/') ? (
                 <Attachment key={m.id + '-' + i} media={m} />
@@ -1082,6 +1123,8 @@ function TemplatePreview({ definition, close }: { definition: Definition; close:
                     : q.solution.join(q.kind === 'order' ? ' → ' : ' · ')}
               </p>
               {q.explanation && <p>{q.explanation}</p>}
+              <AnswerChat q={q} />
+              <HostNote q={q} />
             </div>
           )}
         </section>

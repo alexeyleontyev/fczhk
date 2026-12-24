@@ -7,7 +7,7 @@ import { Button } from '../ui'
 import type { Player } from '../types'
 import { Library } from './editor'
 import { Controls, PermissionsPanel, Review, SheetProgress, TeamList } from './host'
-import { CommaText, Sheet, Solution, Task } from './sheet'
+import { CommaText, Sheet, Solution, Task, HostNote } from './sheet'
 import { commaRule, modes, signed, type Execute, type Game, type Screen } from './types'
 import { BoardHeader, BoardQuestion, quantity } from './board'
 import { PlayerVideo, VideoPlayer } from './video'
@@ -184,6 +184,7 @@ function Presentation({ g, execute, busy }: { g: Game; execute?: Execute; busy: 
           ))}
         </div>
       )}
+      <HostNote q={q} />
       <Task q={q} game={g.id} />
       {q.media
         .filter((m) => !m.mime.startsWith('image/'))
@@ -191,7 +192,7 @@ function Presentation({ g, execute, busy }: { g: Game; execute?: Execute; busy: 
           <VideoPlayer key={m.id} media={m} game={g} execute={execute} busy={busy} />
         ))}
       {reveal ? (
-        <Solution q={q} />
+        <Solution q={q} progress={g.comma_progress} />
       ) : (
         <>
           {q.words && (
@@ -273,6 +274,9 @@ function Live({
               ms = Math.min(ms, Math.ceil((due - current.server_time) * 1000))
           }
         }
+        const step = current.comma_progress?.next_at
+        if (step && current.paused_at === null)
+          ms = Math.min(ms, Math.max(20, Math.ceil((step - current.server_time) * 1000)))
         query.set('since', current.cursor)
         query.set('wait_ms', String(ms))
       }

@@ -14,7 +14,11 @@ export function Prompt({
   const Heading = review ? 'h3' : 'h2'
   // Existing game snapshots put the numbered passage after the instruction.
   const boundary = text.indexOf('\n')
-  if (q.kind === 'order' && boundary > 0 && /[❶-❿]/u.test(text.slice(boundary))) {
+  if (
+    boundary > 0 &&
+    ((q.kind === 'order' && /[❶-❿]/u.test(text.slice(boundary))) ||
+      (q.kind === 'text' && text.slice(boundary).startsWith('\n\n«') && text.endsWith('»')))
+  ) {
     return (
       <div className="q-quoted">
         <Heading className="q-prompt">{text.slice(0, boundary)}</Heading>

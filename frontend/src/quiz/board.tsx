@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Check, ClipboardCheck } from 'lucide-react'
 import { Attachment } from './attachment'
 import { VideoPlayer } from './video'
-import { CommaText, Solution } from './sheet'
+import { AnswerChat, CommaText, Comparison, Solution } from './sheet'
 import { commaRule, kinds, stakeRule, type Game, type Question } from './types'
 
 export function BoardHeader({
@@ -90,10 +90,23 @@ function BoardList({
   )
 }
 
-function BoardContent({ q, reveal }: { q: Question; reveal: boolean }) {
+function BoardContent({
+  q,
+  reveal,
+  progress,
+}: {
+  q: Question
+  reveal: boolean
+  progress?: Game['comma_progress']
+}) {
   if (q.kind === 'single' || q.kind === 'multiple')
-    return <BoardList items={q.options} letters solution={reveal ? q.solution : undefined} />
-  if (reveal) return <Solution q={q} />
+    return (
+      <>
+        <BoardList items={q.options} letters solution={reveal ? q.solution : undefined} />
+        {reveal && <AnswerChat q={q} />}
+      </>
+    )
+  if (reveal) return <Solution q={q} progress={progress} />
   if (q.kind === 'commas')
     return (
       <p className="q-passage">
@@ -144,7 +157,8 @@ function BoardFoot({ g, q, index }: { g: Game; q: Question; index: number }) {
       {g.phase === 'recap' ? (
         <span>Бланки закрыты</span>
       ) : reveal ? (
-        choice && (
+        choice &&
+        !(q.fixed_stakes && q.answer_chat) && (
           <span>
             {q.explanation || (q.kind === 'single' ? 'Правильный ответ' : 'Правильные ответы')}
           </span>
@@ -181,6 +195,8 @@ export function BoardQuestion({ g }: { g: Game }) {
   const music =
     q.kind === 'parts' && q.items.length === 2 && q.media.some((m) => m.mime.startsWith('audio/'))
   const cover = music && reveal && q.solution && q.media.find((m) => m.mime.startsWith('image/'))
+  const compare = reveal && q.compare_images
+  const match = reveal && q.fixed_stakes && q.answer_chat
   const question = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const content = question.current!
@@ -204,7 +220,7 @@ export function BoardQuestion({ g }: { g: Game }) {
       content.removeEventListener('load', fit, true)
       content.removeEventListener('loadedmetadata', fit, true)
     }
-  }, [g.phase, index, g.paused_at, g.board_scores])
+  }, [g.phase, index, g.paused_at, g.board_scores, !!g.comma_progress?.next_at])
   return (
     <>
       <section
@@ -212,17 +228,35 @@ export function BoardQuestion({ g }: { g: Game }) {
         className={film ? 'q-board-question q-film' : 'q-board-question'}
         data-video-choice={videoChoice || undefined}
         data-album={cover ? true : undefined}
-        data-images={pictures ? q.media.length : undefined}
+        data-images={pictures && !compare ? q.media.length : undefined}
+        data-chat={q.answer_chat ? true : undefined}
         data-reading={prompt.length > 300 || undefined}
       >
         <div className="q-board-meta">
           <strong>
-            {(film || cover) && reveal ? 'Ответ' : 'Вопрос'} {index + 1} из {g.count}
+            {reveal ? 'Ответ' : 'Вопрос'} {index + 1} из {g.count}
           </strong>
           {film && <h2>{reveal ? q.solution?.[0] : q.prompt}</h2>}
-          <span>{rubric(q)}</span>
+          {compare ? (
+            <h2 className="q-compare-title">
+              {q.solution?.[0]}
+              {q.explanation && <small>{q.explanation}</small>}
+            </h2>
+          ) : (
+            <span>{rubric(q)}</span>
+          )}
         </div>
-        {film ? null : cover && q.solution ? (
+        {compare ? (
+          <Comparison q={q} game={g.id} board />
+        ) : match ? (
+          <>
+            <h2 className="q-prompt">{q.explanation || q.solution?.[0]}</h2>
+            <div className="q-match-result">
+              <strong>Прогноз · {q.solution?.[0]}</strong>
+              <AnswerChat q={q} />
+            </div>
+          </>
+        ) : film ? null : cover && q.solution ? (
           <>
             <div className="q-cover">
               <Attachment key={cover.id} media={cover} game={g.id} board />
@@ -234,9 +268,9 @@ export function BoardQuestion({ g }: { g: Game }) {
             </div>
           </>
         ) : (
-          <Prompt q={q} text={prompt} board />
+          !q.answer_chat && <Prompt q={q} text={prompt} board />
         )}
-        {q.media.length > 0 && (
+        {!compare && q.media.length > 0 && (
           <div className="q-board-media">
             {q.media
               .filter((m) => m !== cover)
@@ -249,7 +283,9 @@ export function BoardQuestion({ g }: { g: Game }) {
               )}
           </div>
         )}
-        {!cover && !film && <BoardContent q={q} reveal={reveal} />}
+        {!match && !compare && !cover && !film && (
+          <BoardContent q={q} reveal={reveal} progress={g.comma_progress} />
+        )}
       </section>
       <BoardFoot g={g} q={q} index={index} />
     </>

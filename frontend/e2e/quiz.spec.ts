@@ -496,7 +496,14 @@ test('timed comma round hides the key and carries negative scores through to the
       data: {
         title: 'Проверка правил',
         rounds: [
-          { title: 'Суперигра', mode: 'round', total: 180, extra: 0, questions: [question] },
+          {
+            title: 'Суперигра',
+            mode: 'round',
+            total: 180,
+            extra: 0,
+            review_mode: 'gradual',
+            questions: [question],
+          },
         ],
       },
     })
@@ -558,9 +565,14 @@ test('timed comma round hides the key and carries negative scores through to the
     const score = page.locator('input[name="score"]')
     await expect(score).toHaveValue('-4')
     expect(await score.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(true)
-    await control('next')
+    await page.getByRole('button', { name: 'Начать разбор' }).click()
+    await expect(page.getByRole('button', { name: 'Сразу к ответу' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Открыть все запятые' })).toBeVisible()
     await page.goto('/?screen=quiz')
+    await expect(page.locator('.q-gap')).toHaveCount(4)
     await expect(page.getByText('Баллы за вопрос -4')).toBeVisible()
+    await expect(page.locator('.q-gap.right')).toHaveCount(2)
+    await expect(page.locator('.q-gap.wrong')).toHaveCount(2)
     await control('next')
     await page.goto('/?screen=quiz-board')
     await expect(page.locator('.q-standing.winner > *')).toHaveText(['1', 'Команда', '-4'])

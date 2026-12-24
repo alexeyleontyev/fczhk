@@ -1419,3 +1419,145 @@ def test_score_settings_override_defaults_but_final_is_always_public_to_players(
         assert ("score" in t) is (n in (1, 5))
         assert ("round_score" in t) is (n == 2)
         assert ("place" in t) is (n in (1, 2, 5))
+
+
+def test_custom_review_keeps_private_notes_and_chat_separate(call):
+    permissions(call, mode="public")
+    question = dict(
+        prompt="Текст",
+        solution=["Ответ", "Вариант"],
+        host_note="Пометка",
+        answer_chat="Первая строка\nВторая строка",
+    )
+    url = start(
+        call,
+        dict(
+            title="Тест",
+            rounds=[
+                dict(title="С повтором", review_mode="repeat", questions=[question, question]),
+                dict(title="Без повтора", review_mode="direct", questions=[question]),
+            ],
+        ),
+    )
+    call("POST", url + "/teams", dict(action="create", name="A"), "player")
+    control(call, url)
+    control(call, url)
+    control(call, url)
+    review = control(call, url, "close", display="host")
+    assert review["questions"][0]["host_note"] == "Пометка"
+    assert "Пометка" not in str(call("GET", url + "?display=board"))
+    for i in [0, 1]:
+        recap = control(call, url, display="host")
+        assert recap["phase"] == "recap" and recap["index"] == i
+        assert recap["questions"][i]["host_note"] == "Пометка"
+        for query, role in (("?display=board", "admin"), ("", "player")):
+            data = call("GET", url + query, role=role)
+            assert "Пометка" not in str(data)
+            assert not any({"solution", "answer_chat"} & q.keys() for q in data["questions"][i:])
+        call(
+            "PUT",
+            url + "/answer",
+            dict(round=0, question=i, revision=0, value=["x"]),
+            "player",
+            409,
+        )
+        reveal = control(call, url, display="board")
+        assert reveal["phase"] == "reveal" and "Пометка" not in str(reveal)
+        for data in (reveal, call("GET", url, role="player")):
+            assert data["questions"][i]["solution"] == ["Ответ"]
+            assert data["questions"][i]["answer_chat"] == question["answer_chat"]
+            assert "Пометка" not in str(data)
+    for phase in ["table", "intro", "play"]:
+        assert control(call, url)["phase"] == phase
+    review = control(call, url, "close")
+    call("POST", url + "/control", dict(version=review["version"], action="recap"), expected=409)
+    assert control(call, url)["phase"] == "reveal"
+
+
+def test_reveal_comparison_authorizes_both_images_only_after_answer(env, call):
+    from tests.test_avatars import photo
+
+    _, _, client, tokens, ids = env
+    permissions(call, testers=[ids["player"]])
+
+    def upload():
+        return client.post(
+            "/api/quiz/media",
+            content=photo(),
+            headers={"Content-Type": "image/png", "Authorization": "Bearer " + tokens["admin"]},
+        ).json()
+
+    original, edited = dict(upload(), on_answer=True), upload()
+    assert original["id"] != edited["id"]
+    q = dict(prompt="Сравнить", solution=["Ключ"], media=[original, edited])
+    url = start(
+        call, dict(title="Тест", rounds=[dict(title="Пара", review_mode="compare", questions=[q])])
+    )
+    call("POST", url + "/teams", dict(action="create", name="A"))
+
+    def get(m):
+        return client.get(
+            "/api/quiz/media/" + m["id"] + "?game_id=" + url.split("/")[-1],
+            headers={"Authorization": "Bearer " + tokens["player"]},
+        ).status_code
+
+    control(call, url)
+    assert control(call, url)["questions"][0]["media"] == [edited]
+    assert get(edited) == 200 and get(original) == 404
+    review = control(call, url, "close")
+    assert get(original) == 404
+    call("POST", url + "/control", dict(version=review["version"], action="recap"), expected=409)
+    assert control(call, url, display="board")["questions"][0]["media"] == [edited, original]
+    assert call("GET", url, role="player")["questions"][0]["media"] == [edited, original]
+    assert get(original) == get(edited) == 200
+
+
+def test_gradual_reveal_tracks_real_and_empty_gaps_without_revealing_score(call, monkeypatch):
+    stamp = db.now()
+    monkeypatch.setattr(db, "now", lambda: stamp)
+    permissions(call, mode="public")
+    q = dict(
+        prompt="Запятые",
+        kind="commas",
+        solution=["а, б в г, д."],
+        comma_slots=[1, 3, 4],
+        points=2,
+        penalty=4,
+        missed_penalty=0,
+        explanation="Итог",
+    )
+    url = start(
+        call,
+        dict(
+            title="Тест",
+            rounds=[
+                dict(title="Финал", review_mode="gradual", reveal_seconds=15, questions=[q, q])
+            ],
+        ),
+    )
+    call("POST", url + "/teams", dict(action="create", name="A"))
+    control(call, url)
+    control(call, url)
+    call("PUT", url + "/answer", dict(round=0, question=0, revision=0, value=["1", "3"]))
+    control(call, url)
+    control(call, url, "close")
+    g = control(call, url)
+    assert g["questions"][0]["solution"] == [] and "score" not in g["teams"][0]["sheet"]["0"]
+    assert g["comma_progress"]["total"] == 3 and "Итог" not in str(g)
+    call("POST", url + "/control", dict(version=g["version"], action="next"), expected=409)
+    stamp += timedelta(seconds=0.7)
+    paused = control(call, url, "pause")
+    assert paused["questions"][0]["solution"] == ["1"]
+    stamp += timedelta(seconds=5)
+    assert control(call, url, "resume")["comma_progress"]["shown"] == 1
+    stamp += timedelta(seconds=0.6)
+    board = call("GET", url + "?display=board")
+    assert board["comma_progress"]["through"] == 3 and board["questions"][0]["solution"] == ["1"]
+    stamp += timedelta(seconds=0.6)
+    g = call("GET", url)
+    assert g["comma_progress"]["next_at"] is None and g["questions"][0]["solution"] == ["1", "4"]
+    assert g["teams"][0]["sheet"]["0"]["score"] == -2 and g["questions"][0]["explanation"] == "Итог"
+    assert control(call, url)["comma_progress"]["shown"] == 0
+    fast = control(call, url, "finish_commas")
+    assert fast["questions"][1]["solution"] == ["1", "4"] and fast["phase"] == "reveal"
+    assert control(call, url)["phase"] == "table"

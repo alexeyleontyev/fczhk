@@ -41,6 +41,7 @@ class Control(Version):
         "cancel",
         "present",
         "recap",
+        "finish_commas",
         "show_scores",
         "hide_scores",
         "show_round_scores",
@@ -247,6 +248,13 @@ class Run:
             self.s.pop("round_scores", None)
         self.s.update(phase=phase, deadline=None, limit=None, paused_at=None)
         self.s.update(updates)
+        self.s.pop("comma_started", None)
+        if (
+            phase == "reveal"
+            and self.current.get("review_mode") == "gradual"
+            and self.questions[self.s["index"]]["kind"] == "commas"
+        ):
+            self.s["comma_started"] = self.at
         clip = self.round_video()
         if clip and clip.get("autoplay"):
             self.playback(clip["id"])
@@ -327,6 +335,29 @@ class Run:
         if s["phase"] == "extra" and s["deadline"] <= self.at:
             self.close()
 
+    def comma_progress(self):
+        s = self.s
+        if "comma_started" not in s:
+            return None
+        q = self.questions[s["index"]]
+        slots = q.get("comma_slots", range(1, len(q["words"])))
+        # Count every selectable gap, including the ones that stay empty.
+        now = s["paused_at"] if s["paused_at"] is not None else self.at
+        started = s["comma_started"]
+        shown = (
+            len(slots) if started is None else min(len(slots), max(0, int((now - started) / 0.6)))
+        )
+        next_at = started + (shown + 1) * 0.6 if shown < len(slots) else None
+        return dict(
+            shown=shown, total=len(slots), next_at=next_at, through=slots[shown - 1] if shown else 0
+        )
+
+    def start_answer(self, index):
+        if self.current.get("review_mode") == "repeat":
+            self.change("recap", index=index, presented=index)
+        else:
+            self.change("reveal", index=index)
+
     def next(self):
         s, phase = self.s, self.s["phase"]
         if phase == "lobby":
@@ -343,12 +374,12 @@ class Run:
         elif phase == "extra":
             self.close()
         elif phase == "review":
-            self.change("reveal", index=0)
+            self.start_answer(0)
         elif phase == "recap":
             self.change("reveal", index=s["index"])
         elif phase == "reveal":
             if s["index"] + 1 < len(self.questions):
-                self.change("reveal", index=s["index"] + 1)
+                self.start_answer(s["index"] + 1)
             else:
                 self.change("table")
         elif phase == "table":
@@ -384,7 +415,15 @@ class Run:
             s["round_scores"] = action == "show_round_scores"
             flag_modified(self.game, "state")
             self.game.version += 1
-        elif action == "recap" and not paused:
+        elif action == "finish_commas" and s.get("comma_started") is not None:
+            s["comma_started"] = None
+            flag_modified(self.game, "state")
+            self.game.version += 1
+        elif (
+            action == "recap"
+            and not paused
+            and self.current.get("review_mode", "optional") in ("optional", "repeat")
+        ):
             # Closed sheets, original question media, no autoplay or answer timer.
             if s["phase"] == "review":
                 question = 0
@@ -394,6 +433,8 @@ class Run:
                 conflict()
             self.change("recap", index=question, presented=question)
         elif action == "next" and not paused:
+            if (progress := self.comma_progress()) and progress["next_at"]:
+                conflict("Дождитесь конца разбора или откройте все запятые")
             self.next()
         elif s["phase"] not in ("play", "extra") and (
             s["deadline"] is None or action not in ("resume", "pause", "add", "set")
@@ -409,8 +450,8 @@ class Run:
             elif action == "pause" and not paused:
                 s["paused_at"] = self.at
             elif action == "resume" and paused:
-                for key in ("deadline", "limit"):
-                    if s[key] is not None:
+                for key in ("deadline", "limit", "comma_started"):
+                    if s.get(key) is not None:
                         s[key] += self.at - s["paused_at"]
                 s["paused_at"] = None
             elif action in ("set", "add") and s[cmd.timer] is not None:
@@ -547,6 +588,8 @@ class Run:
         phase = s["phase"]
         reveal = phase == "reveal"
         complete = phase in ("table", "finished")
+        progress = self.comma_progress()
+        partial = progress if progress and progress["next_at"] else None
         graded = complete or reveal or phase == "review"
         completed = s["round"] + int(complete)
         # Existing snapshots lack the optional per-round override. Always publish the final.
@@ -583,7 +626,9 @@ class Run:
             if t == own or (host and graded):
                 entries = deepcopy(sheet)
                 for i, entry in entries.items():
-                    if not (host or self.revealed(int(i))):
+                    if not host and (
+                        not self.revealed(int(i)) or (partial and int(i) == s["index"])
+                    ):
                         entry.pop("score", None)
                 row["sheet"] = entries
             teams.append(row)
@@ -623,8 +668,11 @@ class Run:
             **{
                 k: v
                 for k, v in s.items()
-                if k != "round_scores" and (video or k not in ("video", "board_scores"))
+                if k not in ("round_scores", "comma_started")
+                and (video or k not in ("video", "board_scores"))
             },
+            **({"comma_progress": progress} if progress else {}),
+            review_mode=self.current.get("review_mode", "optional"),
             show_totals=checkpoint,
             show_round_scores=round_scores,
             teams=teams,
@@ -647,6 +695,8 @@ class Run:
                     self.revealed(i, host=host),
                     presentation=video,
                     player=display == "player",
+                    host=host and phase in ("review", "recap", "reveal"),
+                    through=partial["through"] if partial and i == s["index"] else None,
                 )
                 for i, q in enumerate(self.visible_questions())
             ],

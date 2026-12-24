@@ -414,18 +414,112 @@ function Inputs({
   )
 }
 
-export function Solution({ q, entry }: { q: Question; entry?: Answer }) {
+export function HostNote({ q }: { q: Question }) {
+  return q.host_note ? (
+    <aside className="q-host-note">
+      <strong>Только ведущему</strong>
+      {q.host_note}
+    </aside>
+  ) : null
+}
+
+export function AnswerChat({ q }: { q: Question }) {
+  if (!q.answer_chat) return null
+  return (
+    <section className="q-answer-chat" aria-label="Из чата">
+      <strong>Из чата</strong>
+      {q.answer_chat
+        .split('\n')
+        .filter((line) => line.trim())
+        .map((line, i) => {
+          const message = line.match(/^(\d{2}:\d{2}) · (.+?) — (.+)$/)
+          return (
+            <blockquote key={i}>
+              {message ? (
+                <>
+                  <header>
+                    {message[2]} <time>{message[1]}</time>
+                  </header>
+                  {message[3]}
+                </>
+              ) : (
+                line
+              )}
+            </blockquote>
+          )
+        })}
+    </section>
+  )
+}
+
+export function Comparison({
+  q,
+  game,
+  board = false,
+}: {
+  q: Question
+  game: number
+  board?: boolean
+}) {
+  return (
+    <div className="q-comparison">
+      {q.media.map((m) => (
+        <figure key={String(!!m.on_answer)}>
+          <Attachment media={m} game={game} board={board} zoomable={!board} />
+          <figcaption>{m.on_answer ? 'Фото к ответу' : 'Фото из вопроса'}</figcaption>
+        </figure>
+      ))}
+    </div>
+  )
+}
+
+export function Solution({
+  q,
+  entry,
+  progress,
+}: {
+  q: Question
+  entry?: Answer
+  progress?: Game['comma_progress']
+}) {
   if (!q.solution) return null
   const illustrated =
     q.kind === 'parts' && q.media.some((m) => m.on_answer && m.mime.startsWith('image/'))
   return (
     <section className={illustrated ? 'q-solution q-illustrated' : 'q-solution'}>
-      <strong>Правильный ответ</strong>
+      <strong>
+        {progress
+          ? 'Разбор запятых · ' + progress.shown + ' из ' + progress.total
+          : 'Правильный ответ'}
+      </strong>
       {q.kind === 'commas' ? (
         <p>
           {q.words?.map((word, i) => {
             const a = entry?.value.includes(String(i + 1)),
               b = q.solution!.includes(String(i + 1))
+            if (
+              progress &&
+              (q.comma_slots ? q.comma_slots.includes(i + 1) : i + 1 < q.words!.length)
+            ) {
+              const pending = i + 1 > progress.through
+              const status = pending
+                ? 'pending'
+                : b
+                  ? entry && !a
+                    ? 'missed'
+                    : 'right'
+                  : a
+                    ? 'wrong'
+                    : 'q-gap-clear'
+              return (
+                <span key={i}>
+                  <span className="q-slot-word">
+                    {word}
+                    <b className={'q-gap ' + status}>{pending ? '' : a || b ? ',' : '–'}</b>
+                  </span>{' '}
+                </span>
+              )
+            }
             return (
               <span key={i}>
                 {word}
@@ -452,10 +546,11 @@ export function Solution({ q, entry }: { q: Question; entry?: Answer }) {
               {q.fixed_stakes && entry.value.length > 0 && <> · Ставка {entry.stake}</>}
             </>
           )}
-          <strong>Баллы за вопрос {signed(entry.score ?? 0)}</strong>
+          {!progress?.next_at && <strong>Баллы за вопрос {signed(entry.score ?? 0)}</strong>}
         </div>
       )}
       {q.explanation && <p>{q.explanation}</p>}
+      <AnswerChat q={q} />
     </section>
   )
 }
@@ -475,12 +570,14 @@ export function Task({ q, game }: { q: Question; game: number }) {
           </>
         )}
       </div>
-      <Prompt q={q} />
-      {q.media
-        .filter((m) => m.mime.startsWith('image/'))
-        .map((m) => (
-          <Attachment key={m.id} media={m} game={game} zoomable />
-        ))}
+      {!q.answer_chat && <Prompt q={q} />}
+      {q.solution && q.compare_images ? (
+        <Comparison q={q} game={game} />
+      ) : (
+        q.media
+          .filter((m) => m.mime.startsWith('image/'))
+          .map((m) => <Attachment key={m.id} media={m} game={game} zoomable />)
+      )}
     </>
   )
 }
@@ -578,7 +675,7 @@ export function Sheet({
               />
             ))}
           {reveal ? (
-            <Solution q={q} entry={team ? entry : undefined} />
+            <Solution q={q} progress={g.comma_progress} entry={team ? entry : undefined} />
           ) : (
             <>
               <Inputs

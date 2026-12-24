@@ -35,6 +35,9 @@ export type Question = {
   missed_penalty?: number
   comma_slots?: number[]
   explanation?: string
+  host_note?: string
+  answer_chat?: string
+  compare_images?: boolean
   solution?: string[]
   seconds: number
   words?: string[]
@@ -53,6 +56,7 @@ export type IntroRate = Required<CommaRate> & {
   slots?: number
 }
 export type Round = {
+  review_mode?: 'optional' | 'repeat' | 'direct' | 'compare' | 'gradual'
   title: string
   intro_video?: Media
   outro_video?: Media
@@ -91,6 +95,8 @@ export type Game = {
   individual: boolean
   version: number
   server_time: number
+  review_mode?: Round['review_mode']
+  comma_progress?: { shown: number; total: number; next_at: number | null; through: number }
   round_video?: Media
   variable_seconds?: boolean
   video?: { media_id: string; playing: boolean; position: number; at: number }

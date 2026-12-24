@@ -85,6 +85,8 @@ class Question(Payload):
     )
     media: list[Media] = Field(default_factory=list, max_length=6)
     explanation: str = Field(default="", max_length=1500)
+    host_note: str = Field(default="", max_length=1500, exclude_if=lambda v: not v)
+    answer_chat: str = Field(default="", max_length=1500, exclude_if=lambda v: not v)
     points: Reward = 1
     penalty: Penalty = 0
     missed_penalty: Penalty | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -161,6 +163,9 @@ class Question(Payload):
 
 class Round(Payload):
     title: Label
+    review_mode: Literal["optional", "repeat", "direct", "compare", "gradual"] = Field(
+        default="optional", exclude_if=lambda value: value == "optional"
+    )
     intro_video: Media | None = Field(default=None, exclude_if=lambda value: value is None)
     outro_video: Media | None = Field(default=None, exclude_if=lambda value: value is None)
     rules: str = Field(default="", max_length=1000)
@@ -201,6 +206,14 @@ def prepare(definition):
     random = SystemRandom()
     for r in snapshot["rounds"]:
         for q in r["questions"]:
+            if (
+                r.get("review_mode") == "compare"
+                and len(q["media"]) == 2
+                and all(m["mime"].startswith("image/") for m in q["media"])
+                and sum(bool(m.get("on_answer")) for m in q["media"]) == 1
+            ):
+                q["compare_images"] = True
+                q["media"].sort(key=lambda m: bool(m.get("on_answer")))
             if q["kind"] in ("pairs", "order"):
                 q["options"].extend(q["solution"])
             if q["kind"] in ("pairs", "order") or (
@@ -218,7 +231,7 @@ def visible_media(q, *, presentation: bool, player: bool, reveal: bool = False):
     return [
         m
         for m in q["media"]
-        if bool(m.get("on_answer")) == answer_files
+        if (bool(m.get("on_answer")) == answer_files or (reveal and q.get("compare_images")))
         and (
             m["mime"].startswith("image/")
             or presentation
@@ -227,12 +240,25 @@ def visible_media(q, *, presentation: bool, player: bool, reveal: bool = False):
     ]
 
 
-def public_question(q, reveal, *, presentation=False, player=False):
-    data = {k: v for k, v in q.items() if k not in ("solution", "explanation", "part_aliases")}
+def public_question(q, reveal, *, presentation=False, player=False, host=False, through=None):
+    data = {
+        k: v
+        for k, v in q.items()
+        if k not in ("solution", "explanation", "part_aliases", "host_note", "answer_chat")
+    }
     data["media"] = visible_media(q, presentation=presentation, player=player, reveal=reveal)
+    if host and q.get("host_note"):
+        data["host_note"] = q["host_note"]
     if reveal:
         solution = q["solution"]
-        if q["kind"] == "text" and any(m.get("on_answer") for m in q["media"]):
+        if through is not None:
+            data["solution"] = [gap for gap in solution if int(gap) <= through]
+            return data
+        if q.get("answer_chat"):
+            data["answer_chat"] = q["answer_chat"]
+        if q["kind"] == "text" and (
+            q.get("answer_chat") or any(m.get("on_answer") for m in q["media"])
+        ):
             # Alternative spellings of a name are grading keys, not separate answers.
             solution = solution[:1]
         data.update(solution=solution, explanation=q["explanation"])

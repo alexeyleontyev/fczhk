@@ -5,7 +5,7 @@ import { fetchJson as api } from '../api'
 import { Button } from '../ui'
 import type { Player } from '../types'
 import { CommaFields, CommaPreview } from './editor'
-import { formatted, Solution } from './sheet'
+import { formatted, Solution, HostNote } from './sheet'
 import { commaRule, type Execute, type Game, signed, stakeRule, type Team } from './types'
 
 const visibility = { hidden: 'Скрыто', testing: 'Закрытое тестирование', public: 'Доступно всем' }
@@ -328,7 +328,11 @@ function nextLabel(g: Game) {
     case 'recap':
       return 'Показать ответ'
     case 'reveal':
-      if (g.index + 1 < g.count) return 'Следующий вопрос'
+      if (g.comma_progress?.next_at) return 'Открыть все запятые'
+      if (g.index + 1 < g.count)
+        return g.review_mode === 'repeat' || !g.review_mode || g.review_mode === 'optional'
+          ? 'Следующий вопрос'
+          : 'Следующий ответ'
       return g.show_totals || g.show_round_scores ? 'Показать таблицу' : 'Завершить раунд'
     case 'table':
       return g.round + 1 < g.rounds ? 'Следующий раунд' : 'Завершить игру'
@@ -357,7 +361,9 @@ export function Controls({ g, execute, busy }: { g: Game; execute: Execute; busy
     if (confirm('Закрыть все бланки и перейти к проверке ответов?')) cmd('close')
   }
   const label = nextLabel(g)
-  const repeat = g.phase === 'review' || (g.phase === 'reveal' && g.index + 1 < g.count)
+  const repeat =
+    (!g.review_mode || g.review_mode === 'optional') &&
+    (g.phase === 'review' || (g.phase === 'reveal' && g.index + 1 < g.count))
   return (
     <section className="q-controls" aria-label="Пульт ведущего">
       {g.phase === 'intro' && rates.length > 0 && (
@@ -428,7 +434,11 @@ export function Controls({ g, execute, busy }: { g: Game; execute: Execute; busy
           disabled={
             busy || changed || g.paused_at !== null || (g.phase === 'lobby' && !g.teams.length)
           }
-          onClick={() => (label === 'Закрыть бланки' ? close() : cmd(repeat ? 'recap' : 'next'))}
+          onClick={() =>
+            label === 'Закрыть бланки'
+              ? close()
+              : cmd(g.comma_progress?.next_at ? 'finish_commas' : repeat ? 'recap' : 'next')
+          }
         >
           {label}
         </Button>
@@ -561,6 +571,7 @@ export function Review({ g, execute, busy }: { g: Game; execute: Execute; busy: 
           {q.fixed_stakes && <small>{stakeRule(q)}</small>}
           {q.kind === 'commas' && <small>{commaRule(q)}</small>}
           <Solution q={q} />
+          <HostNote q={q} />
         </>
       )}
       {Array.from(groups.entries()).map(([key, teams]) => {

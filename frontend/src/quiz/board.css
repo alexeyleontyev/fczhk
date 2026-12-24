@@ -704,3 +704,55 @@
 .q-board:has(> .q-board-totals) > :not(.q-board-tools, .q-masthead, .q-board-totals, .alert) {
   display: none;
 }
+
+.q-board .q-comparison img {
+  max-width: 100%;
+  max-height: 49dvh;
+  object-fit: contain;
+}
+.q-board .q-board-question:has(.q-comparison) {
+  padding-block: 0.42em;
+  gap: 0.5em;
+}
+.q-board .q-compare-title {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.2em 0.6em;
+  font:
+    bold 1.8em/1.05 Georgia,
+    serif;
+}
+.q-board .q-compare-title small {
+  font: 500 0.54em/1.1 system-ui;
+}
+.q-board .q-board-question:has(.q-gap) {
+  gap: 0.52em;
+  padding-block: 0.52em;
+}
+.q-board .q-board-question:has(.q-gap) h2.q-prompt {
+  font-size: 1.55em;
+}
+.q-board .q-match-result > strong {
+  font:
+    bold 1.14em Georgia,
+    serif;
+  color: #24583e;
+}
+.q-board .q-match-result {
+  font-size: 1.32em;
+  align-self: start;
+}
+.q-board .q-answer-chat strong {
+  font-size: 0.76em;
+}
+.q-board .q-answer-chat blockquote {
+  background: #fdfbf4;
+}
+.q-board .q-answer-chat blockquote:nth-of-type(even) {
+  background: #fff3cb;
+}
+.q-board [data-chat] .q-solution {
+  font-size: 1.5em;
+}

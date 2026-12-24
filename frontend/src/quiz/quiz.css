@@ -1179,3 +1179,96 @@ dialog.q-viewer {
   bottom: calc(18px + env(safe-area-inset-bottom));
   border-radius: 24px;
 }
+
+.q-host-note {
+  padding: 0.8rem 1rem;
+  margin: 0.75rem 0;
+  border-left: 4px solid #916615;
+  background: #fff3cb;
+  white-space: pre-line;
+  font: 500 1rem/1.45 system-ui;
+}
+.q-host-note strong,
+.q-answer-chat strong {
+  display: block;
+  font: 700 0.88em/1.4 system-ui;
+  margin-bottom: 0.3em;
+}
+.q-answer-chat {
+  font: 500 0.86em/1.4 system-ui;
+  display: grid;
+  gap: 0.35em;
+  margin-top: 0.8em;
+  overflow-wrap: anywhere;
+}
+.q-answer-chat blockquote {
+  background: var(--paper);
+  border-left: 0.16em solid #857150;
+  padding: 0.48em 0.8em;
+  margin: 0;
+  justify-self: start;
+  white-space: pre-line;
+}
+.q-answer-chat blockquote:nth-of-type(even) {
+  background: #fff3cb;
+  border-color: #c4951c;
+  justify-self: end;
+}
+.q-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7em;
+  text-align: center;
+}
+.q-comparison figure {
+  margin: 0;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-items: center;
+  justify-items: center;
+  gap: 0.4em;
+}
+.q-comparison figcaption {
+  font-weight: 650;
+}
+.q-solution .q-gap {
+  display: inline-grid;
+  place-content: center;
+  margin: 0 0.09em;
+  vertical-align: baseline;
+  width: 0.83em;
+  height: 0.83em;
+  line-height: 0.65;
+  font-size: 1.28em;
+  background: #d3e6cf;
+  border-radius: 0.14em;
+}
+.q-solution .q-gap.pending {
+  background: transparent;
+  box-shadow: inset 0 0 0 0.05em #ac9c7d;
+}
+.q-gap.pending::before {
+  content: '\00a0';
+}
+.q-solution .q-gap-clear {
+  color: #79786e;
+  background: #dedbcf;
+}
+.q-solution .q-gap:is(.missed, .wrong) {
+  background: #ffe0cc;
+}
+
+.q-answer-chat blockquote header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65em;
+  font-size: 0.86em;
+  font-weight: 750;
+  color: #325d42;
+  margin-bottom: 0.16em;
+}
+.q-answer-chat blockquote time {
+  font-size: 0.88em;
+  color: #615d53;
+  font-weight: 500;
+}
