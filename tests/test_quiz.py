@@ -1185,3 +1185,96 @@ def test_quiz_presenter_clock_and_early_submission(call, monkeypatch):
     assert control(call, url)["deadline"] == stamp.timestamp() + 20
     control(call, url)
     assert control(call, url)["deadline"] == stamp.timestamp() + 30
+
+
+def test_quiz_picture_sizes_are_private_preserve_source_and_reuse_disk_cache(env, call):
+    from io import BytesIO
+
+    from PIL import Image
+
+    cfg, _, client, tokens, ids = env
+    permissions(call, testers=[ids["player"]])
+    original = BytesIO()
+    Image.new("RGB", (2400, 1200), (90, 110, 30)).save(original, "PNG")
+    admin = {"Authorization": "Bearer " + tokens["admin"], "Content-Type": "image/png"}
+    player = {"Authorization": "Bearer " + tokens["player"]}
+    item = client.post("/api/quiz/media", content=original.getvalue(), headers=admin).json()
+    path = "/api/quiz/media/" + item["id"]
+    definition = dict(
+        title="Игра",
+        rounds=[
+            dict(
+                title="Раунд",
+                questions=[
+                    dict(prompt="Фото", solution=["Ответ"], media=[item]),
+                ],
+            )
+        ],
+    )
+    url = start(call, definition)
+    game_id = url.split("/")[-1]
+    for size, width in [("phone", 1080), ("screen", 2048)]:
+        src = path + "?size=" + size
+        response = client.get(src, headers=admin)
+        assert response.headers["content-type"] == "image/webp"
+        assert response.headers["cache-control"] == "no-store"
+        assert Image.open(BytesIO(response.content)).size == (width, width // 2)
+        assert len(response.content) < len(original.getvalue())
+        assert client.get(src, headers=player).status_code == 403
+        assert client.get(src + "&game_id=" + game_id, headers=player).status_code == 404
+    assert client.get(path, headers=admin).content == original.getvalue()
+    assert client.get(path + "?size=invalid", headers=admin).status_code == 422
+    cached = cfg.quiz_media_dir / ".pictures-v1"
+    before = {p.name: p.stat().st_mtime_ns for p in cached.iterdir()}
+    assert len(before) == 2
+    call("POST", url + "/teams", dict(action="create", name="А"))
+    control(call, url)
+    control(call, url)
+    src = path + "?size=phone&game_id=" + game_id
+    assert client.get(src, headers=player).status_code == 200
+    assert {p.name: p.stat().st_mtime_ns for p in cached.iterdir()} == before
+    permissions(call, "hidden")
+    assert client.get(src, headers=player).status_code == 404
+    assert (cfg.quiz_media_dir / item["id"]).read_bytes() == original.getvalue()
+
+
+def test_quiz_watch_releases_transaction_and_checks_access_again(env, call):
+    from concurrent.futures import ThreadPoolExecutor
+    from time import sleep
+
+    permissions(call, testers=[env[4]["player"]])
+    url = start(
+        call,
+        dict(
+            title="Игра",
+            rounds=[
+                dict(
+                    title="Раунд",
+                    questions=[
+                        dict(prompt="Один", solution=["Ответ"]),
+                    ],
+                )
+            ],
+        ),
+    )
+    call("POST", url + "/teams", dict(action="create", name="Клуб"))
+    current = call("GET", url, role="player")
+
+    def waiting(state):
+        return url + "?since=" + state["cursor"] + "&wait_ms=4800"
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(call, "GET", waiting(current), role="player")
+        sleep(0.1)
+        assert not future.done()
+        intro = control(call, url)
+        result = future.result(timeout=2)
+        assert result["phase"] == "intro" and result["cursor"] == intro["cursor"]
+        assert intro["cursor"] != current["cursor"]
+        assert call("GET", waiting(current))["phase"] == "intro"
+        future = pool.submit(call, "GET", waiting(intro), role="player", expected=404)
+        sleep(0.1)
+        assert not future.done()
+        permissions(call, "hidden")
+        control(call, url)
+        assert future.result(timeout=2)["detail"] == "Не найдено"

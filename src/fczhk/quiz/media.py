@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from ..models import QuizMedia
 from ..services import DomainError
 from .access import access
+from .pictures import Size, rendition
 from .questions import MediaType
 
 VIDEO_MIB = 128
@@ -74,13 +75,17 @@ async def upload(ctx, request: Request):
                 await anyio.Path(path).unlink(missing_ok=True)
 
 
-def send_file(root: Path, item: QuizMedia):
+def send_file(root: Path, item: QuizMedia, size: Size | None = None):
     headers = {
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "Cross-Origin-Resource-Policy": "same-origin",
     }
     path = root / item.id
     if path.is_file():
+        if size and item.mime.startswith("image/"):
+            resized = rendition(path, size)
+            if resized is not None and resized.stat().st_size < path.stat().st_size:
+                return FileResponse(resized, media_type="image/webp", headers=headers)
         return FileResponse(path, media_type=item.mime, headers=headers)
     if item.content:
         return Response(item.content, media_type=item.mime, headers=headers)

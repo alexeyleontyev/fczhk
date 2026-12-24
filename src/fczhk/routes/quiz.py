@@ -1,16 +1,19 @@
 """Private quiz endpoints. Football admin status never grants access here."""
 
+import asyncio
+import secrets
 from copy import deepcopy
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.routing import Match
 
 from ..models import Player, QuizGame, QuizMedia, QuizTemplate
@@ -27,6 +30,7 @@ from ..quiz.game import (
     VideoCommand,
     initial,
 )
+from ..quiz.pictures import Size
 from ..quiz.questions import Definition, prepare, visible_media
 from ..schemas import Version
 from ..services import DomainError, audit
@@ -99,8 +103,45 @@ def router(ctx):
         rights.require_host()
         return rights
 
-    def game(game_id: int, rights: Access = Depends(viewer), db: Session = database):
+    # One active game and one API process. The signal contains no game data.
+    # A missed notification or server restart only costs a bounded refresh.
+    pulse = asyncio.Event()
+    cursor = secrets.token_hex(12)
+
+    async def publish(request: Request):
+        nonlocal pulse, cursor
+        yield
+        # The function-scoped transaction below has committed. Don't fan out
+        # each captain's individual keystrokes to the entire audience.
+        if request.scope["endpoint"] is not save:
+            pulse.set()
+            pulse = asyncio.Event()
+            cursor = secrets.token_hex(12)
+
+    def game(
+        game_id: int,
+        rights: Access = Depends(viewer),
+        _=Depends(publish, scope="function"),
+        db: Session = database,
+    ):
         return Run(db, rights, game_id)
+
+    async def watch(
+        request: Request,
+        game_id: int,
+        rights: Access = Depends(viewer),
+        since: str = "",
+        wait_ms: int = Query(default=0, ge=0, le=5000),
+    ):
+        # No worker thread, open DB session or game lock during the wait.
+        if wait_ms and since == f"{game_id}.{cursor}":
+            try:
+                await asyncio.wait_for(pulse.wait(), timeout=wait_ms / 1000)
+            except TimeoutError:
+                pass
+            # Access, session and role might all have changed while waiting.
+            rights = await run_in_threadpool(viewer, request, await identify(request))
+        return rights, f"{game_id}.{cursor}"
 
     app = APIRouter(
         prefix="/api/quiz",
@@ -120,7 +161,7 @@ def router(ctx):
     def permissions(p: Player = Depends(ctx.owner), rights: Access = Depends(viewer)):
         return settings_data(rights.settings)
 
-    @app.put("/access")
+    @app.put("/access", dependencies=[Depends(publish, scope="function")])
     def update_permissions(
         body: SettingsEdit, p: Player = Depends(ctx.owner), db: Session = database
     ):
@@ -194,32 +235,35 @@ def router(ctx):
         media_id: str,
         game_id: int | None = None,
         rights: Access = Depends(viewer),
-        db: Session = database,
     ):
-        if game_id is None:
-            rights.require_host()
-        else:
-            run = Run(db, rights, game_id)
-            clip = run.round_video()
-            allowed_clip = (
-                clip
-                and clip["id"] == media_id
-                and (rights.host or clip.get("send_to_players") is True)
-            )
-            if not allowed_clip and not any(
-                m["id"] == media_id
-                for i, q in enumerate(run.visible_questions())
-                for m in visible_media(
-                    q, presentation=rights.host, player=not rights.host, reveal=run.revealed(i)
+        # Release the game lock before decoding an image or streaming bytes.
+        with ctx.factory() as db, db.begin():
+            if game_id is None:
+                rights.require_host()
+            else:
+                run = Run(db, rights, game_id)
+                clip = run.round_video()
+                allowed_clip = (
+                    clip
+                    and clip["id"] == media_id
+                    and (rights.host or clip.get("send_to_players") is True)
                 )
-            ):
-                if request.method == "POST" and not rights.host:
-                    raise DomainError("Файл недоступен для игроков", 403)
+                if not allowed_clip and not any(
+                    m["id"] == media_id
+                    for i, q in enumerate(run.visible_questions())
+                    for m in visible_media(
+                        q, presentation=rights.host, player=not rights.host, reveal=run.revealed(i)
+                    )
+                ):
+                    if request.method == "POST" and not rights.host:
+                        raise DomainError("Файл недоступен для игроков", 403)
+                    raise DomainError("Не найдено", 404)
+            item = db.get(QuizMedia, media_id)
+            if not item:
                 raise DomainError("Не найдено", 404)
-        item = db.get(QuizMedia, media_id)
-        if not item:
-            raise DomainError("Не найдено", 404)
-        return item
+            if not (ctx.cfg.quiz_media_dir / item.id).is_file():
+                db.refresh(item, ["content"])
+            return item
 
     @app.post("/media/{media_id}/playback")
     def playback_access(
@@ -239,8 +283,8 @@ def router(ctx):
         )
 
     @app.get("/media/{media_id}")
-    def file(item: QuizMedia = Depends(attachment)):
-        return attachments.send_file(ctx.cfg.quiz_media_dir, item)
+    def file(item: QuizMedia = Depends(attachment), size: Size | None = None):
+        return attachments.send_file(ctx.cfg.quiz_media_dir, item, size)
 
     @app.get("/games")
     def games(rights: Access = Depends(viewer), db: Session = database):
@@ -289,8 +333,17 @@ def router(ctx):
         return {"id": g.id}
 
     @app.get("/games/{game_id}")
-    def view(display: Literal["player", "host", "board"] = "player", run: Run = Depends(game)):
+    def view(
+        game_id: int,
+        display: Literal["player", "host", "board"] = "player",
+        observation=Depends(watch),
+        db: Session = database,
+    ):
+        rights, signal = observation
+        run = Run(db, rights, game_id)
         data = run.view(display)
+        if run.game.slot:
+            data["cursor"] = signal
         if display == "host" and data["phase"] == "lobby":
             candidates = run.db.scalars(
                 select(Player).where(Player.merged_into.is_(None), Player.telegram_id.is_not(None))

@@ -423,7 +423,7 @@ class Run:
         return visible_media(self.questions[index], presentation=True, player=False, reveal=reveal)
 
     def playback(self, media_id, playing=True, position=0):
-        # Allow one polling interval (1.2 s) for the board to receive the command.
+        # Leave time for the board to receive the signal and buffer the clip.
         self.s["video"] = dict(
             media_id=media_id,
             playing=playing,
