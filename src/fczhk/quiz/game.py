@@ -11,7 +11,7 @@ from .. import db as clock
 from ..models import Player, QuizGame, QuizTeam
 from ..schemas import Payload, Version
 from ..services import DomainError, audit
-from .access import access, locked_hidden_access, settings_data
+from .access import access, locked_hidden_access, publish_to_club
 from .questions import (
     Penalty,
     Reward,
@@ -488,9 +488,7 @@ class Run:
         count = len(self.game.snapshot["slides"])
         if action == "register" and index == count - 1 and not self.game.testing:
             settings = locked_hidden_access(self.db, self.rights)
-            settings.mode = "public"
-            settings.version += 1
-            audit(self.db, self.rights.player.id, "quiz.access", **settings_data(settings))
+            publish_to_club(self.db, self.rights.player, settings)
             self.change("lobby", index=0)
         elif action == "next_slide" and index + 1 < count:
             self.change("opening", index=index + 1)

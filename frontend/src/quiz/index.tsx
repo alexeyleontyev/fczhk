@@ -739,6 +739,8 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
             <Library
               mode={role.mode}
               tester={role.tester}
+              publishVersion={role.publish_version}
+              refresh={refresh}
               canOpen={!active}
               opened={() => {
                 reload()

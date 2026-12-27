@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Match
 
-from ..models import Player, QuizGame, QuizMedia, QuizTemplate
+from ..models import Player, QuizAccess, QuizGame, QuizMedia, QuizTemplate
 from ..quiz import media as attachments
 from ..quiz.access import (
     Access,
@@ -24,6 +24,7 @@ from ..quiz.access import (
     access,
     change_access,
     locked_hidden_access,
+    open_before_game,
     settings_data,
 )
 from ..quiz.game import (
@@ -178,6 +179,10 @@ def router(ctx):
     ):
         return change_access(db, p, body)
 
+    @app.post("/access/open", dependencies=[Depends(publish, scope="function")])
+    def open_access(body: Version, rights: Access = Depends(host), db: Session = database):
+        return open_before_game(db, ctx.cfg, rights.player, body.version)
+
     @app.post("/validate", dependencies=[Depends(host)])
     def validate(body: Definition, db: Session = database):
         validate_media(db, body)
@@ -324,6 +329,10 @@ def router(ctx):
 
     @app.post("/games", status_code=201)
     def open_game(body: OpenGame, rights: Access = Depends(host), db: Session = database):
+        # A concurrent publication must not turn a closed rehearsal into a public game.
+        current = db.get(QuizAccess, 1, with_for_update=True)
+        if current and current.version != rights.settings.version:
+            raise DomainError("Доступ изменился. Обновите страницу.", 409)
         testing = body.testing or rights.settings.mode != "public"
         rights.require(testing)
         return reserve(body, rights, db, testing=testing)

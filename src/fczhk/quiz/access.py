@@ -22,6 +22,13 @@ class Access:
     player: Player
     settings: QuizAccess
     owner: bool
+    delegated: bool = False
+
+    @property
+    def can_publish(self):
+        return self.owner or (
+            self.delegated and self.host and self.tester and self.settings.mode == "testing"
+        )
 
     @property
     def host(self):
@@ -52,7 +59,16 @@ class Access:
             return {}
         return {
             "section": {"id": "quiz", "label": "Квизы"},
-            "quiz": {"host": self.host, "tester": self.tester, "mode": self.settings.mode},
+            "quiz": {
+                "host": self.host,
+                "tester": self.tester,
+                "mode": self.settings.mode,
+                **(
+                    {"publish_version": self.settings.version}
+                    if self.can_publish and not self.owner
+                    else {}
+                ),
+            },
         }
 
 
@@ -61,11 +77,37 @@ def access(db, cfg, p):
     s = db.get(QuizAccess, 1) if cfg.owner_id else None
     if s is None:
         s = QuizAccess(id=1, mode="hidden", hosts=[], testers=[], version=0)
-    return Access(p, s, bool(cfg.owner_id) and is_owner(p, cfg))
+    delegated = bool(
+        cfg.owner_id
+        and cfg.quiz_publisher_id
+        and p.telegram_id == cfg.quiz_publisher_id
+        and p.merged_into is None
+    )
+    return Access(p, s, bool(cfg.owner_id) and is_owner(p, cfg), delegated)
 
 
 def settings_data(s):
     return dict(mode=s.mode, hosts=s.hosts, testers=s.testers, version=s.version)
+
+
+def publish_to_club(db, actor, settings):
+    settings.mode = "public"
+    settings.version += 1
+    audit(db, actor.id, "quiz.access", **settings_data(settings))
+
+
+def open_before_game(db, cfg, actor, version):
+    """The delegate can only publish a closed test, never edit roles or an existing game."""
+    current = db.get(QuizAccess, 1, with_for_update=True, populate_existing=True)
+    player = db.get(Player, actor.id, populate_existing=True)
+    if current is None or not player or not access(db, cfg, player).can_publish:
+        raise DomainError("Нет права открыть доступ для клуба", 403)
+    if current.version != version or current.mode != "testing":
+        raise DomainError("Доступ изменился. Обновите страницу.", 409)
+    if db.scalar(select(QuizGame.id).where(QuizGame.slot == 1)):
+        raise DomainError("Сначала завершите текущую игру", 409)
+    publish_to_club(db, player, current)
+    return {"mode": current.mode, "version": current.version}
 
 
 def locked_hidden_access(db, rights):

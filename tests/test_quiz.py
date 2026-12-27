@@ -1707,3 +1707,44 @@ def test_opening_validates_slide_attachments(env, call):
     call("POST", "/quiz/validate", dict(definition, slides=[dict(image=image)] * 61), expected=422)
     for wrong in [dict(image, id="a" * 36), dict(image, mime="image/jpeg")]:
         call("POST", "/quiz/templates", dict(definition, slides=[dict(image=wrong)]), expected=400)
+
+
+def test_only_configured_host_may_open_club_access_before_game(env, call):
+    cfg, factory, _, tokens, ids = env
+    with factory() as conn, conn.begin():
+        staff = Player(alias="Второй ведущий", telegram_id=103, admin_access=True)
+        conn.add(staff)
+        conn.flush()
+        tokens["staff"] = create_session(conn, cfg, staff)
+        both = [ids["player"], staff.id]
+    url = "/quiz/access/open"
+    closed = permissions(call, testers=both, hosts=both)
+    body = {"version": closed["version"]}
+    call("POST", url, body, "player", 403)
+    cfg.quiz_publisher_id = 102
+    assert "publish_version" not in call("GET", "/me", role="staff")["quiz"]
+    call("POST", url, body, "staff", 403)
+    me = call("GET", "/me", role="player")
+    assert not me.get("is_owner") and not me.get("is_admin")
+    assert me["quiz"]["publish_version"] == body["version"]
+    call("GET", "/quiz/access", role="player", expected=403)
+    call("PUT", "/quiz/access", dict(closed, mode="public"), "player", 403)
+    call("POST", url, dict(body, hosts=[]), "player", 422)
+    game = start(call, call("GET", "/quiz/example"), testing=True)
+    call("POST", url, body, "player", 409)
+    assert call("GET", "/quiz/access") == closed
+    call("POST", game + "/control", dict(action="cancel", version=1))
+    permissions(call, testers=both)
+    call("POST", url, body, "player", 403)
+    permissions(call, hosts=both)
+    call("POST", url, body, "player", 404)
+    permissions(call, "hidden", testers=both, hosts=both)
+    call("POST", url, body, "player", 404)
+    closed = permissions(call, testers=both, hosts=both)
+    call("POST", url, body, "player", 409)
+    body["version"] = closed["version"]
+    assert call("POST", url, body, "player") == dict(mode="public", version=body["version"] + 1)
+    call("POST", url, body, "player", 403)
+    assert call("GET", "/quiz/access") == dict(closed, mode="public", version=body["version"] + 1)
+    assert "publish_version" not in call("GET", "/me", role="player")["quiz"]
+    call("PUT", "/quiz/access", closed, "player", 403)

@@ -1174,11 +1174,15 @@ export function Library({
   canOpen,
   mode,
   tester,
+  publishVersion,
+  refresh,
   opened,
 }: {
   canOpen: boolean
   mode: string
   tester: boolean
+  publishVersion?: number
+  refresh: () => Promise<void>
   opened: () => void
 }) {
   const [list, set] = useState<Template[]>([])
@@ -1286,6 +1290,32 @@ export function Library({
               onLoad={(definition) => edit({ definition })}
             />
           </div>
+          {canOpen && mode === 'testing' && publishVersion !== undefined && (
+            <div className="q-row">
+              <div>
+                <strong>Доступ к квизам</strong>
+                <small>Тестовые игры останутся закрытыми. Регистрация запускается отдельно.</small>
+              </div>
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    if (
+                      !confirm(
+                        'Открыть раздел «Квизы» всем участникам клуба? Тестовые игры останутся закрытыми. Вернуть закрытый режим сможет только владелец.',
+                      )
+                    )
+                      return
+                    await api('/quiz/access/open', 'POST', { version: publishVersion })
+                    await refresh()
+                    testing(false)
+                  })
+                }
+              >
+                Открыть доступ всему клубу
+              </Button>
+            </div>
+          )}
           {canOpen && mode === 'public' && tester && (
             <label className="q-check">
               <input type="checkbox" checked={test} onChange={(e) => testing(e.target.checked)} />
