@@ -210,6 +210,37 @@ def test_fixed_prediction_buttons_preserve_order_and_grading(monkeypatch):
     assert grade(miss, {"value": ["Нет гола"]}) == 2
 
 
+def test_order_positions_and_matching_pairs_use_independent_scoring(call):
+    order = dict(kind="order", prompt="Порядок", solution=list("ABCDEF"), points=1)
+    pairs = dict(kind="pairs", prompt="Пары", items=list("1234"), solution=list("ABCD"), points=1)
+    questions = [
+        dict(order, per_position=True),
+        pairs,
+        dict(order, points=2),
+        dict(pairs, all_or_nothing=True, points=2),
+    ]
+    template = dict(title="Квиз", rounds=[dict(title="Раунд", questions=questions)])
+    data = call("POST", "/quiz/validate", template)
+    positions, matches, exact, whole = prepare(data)["rounds"][0]["questions"]
+
+    assert grade(positions, {"value": list("BACDEF")}) == 4
+    assert grade(positions, {"value": list("ABCDEF")}) == 6
+    assert grade(positions, {"value": list("ABC")}) == 3
+    assert grade(positions, {"value": []}) == 0
+    assert grade(dict(positions, penalty=1), {"value": list("BAC")}) == -1
+    assert grade(matches, {"value": list("ABCD")}) == 4
+    assert grade(matches, {"value": list("BACD")}) == 2
+    assert grade(matches, {"value": ["A", "", "C", ""]}) == 2
+    assert "per_position" not in exact
+    assert grade(exact, {"value": list("BACDEF")}) == 0
+    assert grade(exact, {"value": list("ABCDEF")}) == 2
+    assert grade(whole, {"value": list("BACD")}) == 0
+    assert grade(whole, {"value": list("ABCD")}) == 2
+    for invalid in [dict(pairs, per_position=True), dict(order, per_position=True, all_or_nothing=True)]:
+        template["rounds"][0]["questions"] = [invalid]
+        call("POST", "/quiz/validate", template, expected=422)
+
+
 def test_comma_scoring_defaults_and_custom_costs(call):
     question = dict(kind="commas", prompt="Запятые", solution=["Я знал, что мы победим, но ждал."])
     template = dict(title="Квиз", rounds=[dict(title="Раунд", questions=[question])])
@@ -1561,3 +1592,118 @@ def test_gradual_reveal_tracks_real_and_empty_gaps_without_revealing_score(call,
     fast = control(call, url, "finish_commas")
     assert fast["questions"][1]["solution"] == ["1", "4"] and fast["phase"] == "reveal"
     assert control(call, url)["phase"] == "table"
+
+
+def opening_template(env, call):
+    cfg, _, client, tokens, _ = env
+    cfg.bot_username = "club_bot"
+    headers = {"Authorization": "Bearer " + tokens["admin"], "Content-Type": "image/png"}
+    definition = call("GET", "/quiz/example")
+    definition["slides"] = [
+        dict(
+            image=client.post("/api/quiz/media", content=b"img", headers=headers).json(), note=note
+        )
+        for note in ("Только на пульте", "Финальная пауза")
+    ]
+    t = call("POST", "/quiz/templates", definition, expected=201)
+    return dict(template_id=t["id"], version=t["version"]), definition
+
+
+def test_private_opening_then_public_registration_in_same_game(env, call):
+    player = env[4]["player"]
+    settings = permissions(call, "hidden", testers=[player])
+    template, definition = opening_template(env, call)
+    slides = definition["slides"]
+    assert call("GET", "/quiz/templates")[0]["slides"] == 2
+    game = call("POST", "/quiz/openings", template, expected=201)
+    url = f"/quiz/games/{game['id']}"
+    call("POST", "/quiz/games", template, expected=409)
+    call("POST", "/quiz/openings", template, expected=409)
+    call("PUT", "/quiz/access", dict(settings, mode="public"), expected=409)
+    assert "quiz" not in call("GET", "/me", role="player")
+    for route in ["/quiz/games", url, url + "?display=board", url + "?display=host"]:
+        call("GET", route, role="player", expected=404)
+    call("POST", url + "/teams", dict(action="create", name="А"), "player", 404)
+    call("POST", url + "/teams", dict(action="create", name="А"), expected=409)
+    board = call("GET", url + "?display=board")
+    assert set(board) == {
+        "cursor",
+        "id",
+        "server_time",
+        "version",
+        "phase",
+        "index",
+        "image",
+        "preload",
+    }
+    assert board["phase"] == "opening" and board["image"] == slides[0]["image"]
+    assert board["preload"] == slides[1]["image"]
+    assert "note" not in call("GET", url)
+    assert call("GET", url + "?display=host")["note"] == slides[0]["note"]
+    for action in ("next", "previous_slide", "register", "show_scores", "close"):
+        call("POST", url + "/control", dict(action=action, version=board["version"]), expected=409)
+    # Template edits do not affect a running show.
+    call("PUT", "/quiz/templates/1", dict(version=1, definition=dict(definition, slides=[])))
+    last = control(call, url, "next_slide", display="host")
+    assert last["index"] == 1 and last["note"] == slides[1]["note"]
+    assert "preload" not in call("GET", url + "?display=board")
+    call("POST", url + "/control", dict(action="next_slide", version=last["version"]), expected=409)
+    assert control(call, url, "previous_slide")["index"] == 0
+    control(call, url, "next_slide")
+    call("POST", url + "/control", dict(action="register", version=last["version"]), expected=409)
+    assert call("GET", "/quiz/access") == settings
+    lobby = control(call, url, "register", display="board")
+    assert lobby["phase"] == "lobby" and lobby["invite"].endswith("?startapp=quiz")
+    assert not lobby["testing"] and lobby["index"] == 0 and not lobby["questions"]
+    assert call("GET", "/quiz/access") == dict(
+        settings, mode="public", version=settings["version"] + 1
+    )
+    assert call("GET", "/me", role="player")["quiz"]["mode"] == "public"
+    assert call("GET", "/quiz/games", role="player")[0]["id"] == game["id"]
+    assert slides[0]["note"] not in str(call("GET", url, role="player"))
+    path = "/quiz/media/" + slides[0]["image"]["id"]
+    call("GET", path, role="player", expected=403)
+    call("GET", path + f"?game_id={game['id']}", role="player", expected=404)
+    call("POST", url + "/control", dict(action="register", version=lobby["version"]), expected=409)
+    call("POST", url + "/teams", dict(action="create", name="А"), "player")
+    assert control(call, url)["phase"] == "intro"
+    assert control(call, url)["phase"] == "play"
+
+
+def test_opening_requires_hidden_owner_and_cancellation_does_not_publish(env, call):
+    template, definition = opening_template(env, call)
+    call("POST", "/quiz/openings", dict(template, version=2), expected=409)
+    game = call("POST", "/quiz/openings", template, expected=201)
+    url = f"/quiz/games/{game['id']}"
+    call("POST", url + "/control", dict(action="cancel", version=1))
+    assert call("GET", "/quiz/games") == []
+    assert call("GET", "/quiz/access")["mode"] == "hidden"
+    assert "quiz" not in call("GET", "/me", role="player")
+    ordinary = call("POST", "/quiz/games", dict(template, testing=False), expected=201)
+    url = f"/quiz/games/{ordinary['id']}"
+    assert call("GET", url)["testing"] and call("GET", url)["phase"] == "lobby"
+    call("POST", url + "/control", dict(action="register", version=1), expected=409)
+    call("POST", url + "/control", dict(action="cancel", version=1))
+    definition["slides"] = []
+    call("PUT", "/quiz/templates/1", dict(definition=definition, version=1))
+    call("POST", "/quiz/openings", dict(template, version=2), expected=400)
+    player = env[4]["player"]
+    permissions(call, "testing", testers=[player], hosts=[player])
+    call("POST", "/quiz/openings", template, role="player", expected=403)
+    call("POST", "/quiz/openings", template, expected=409)
+    permissions(call, "public")
+    call("POST", "/quiz/openings", template, expected=409)
+
+
+def test_opening_validates_slide_attachments(env, call):
+    _, definition = opening_template(env, call)
+    image = definition["slides"][0]["image"]
+    for slide in [
+        dict(image=dict(image, mime="video/mp4")),
+        dict(image=dict(image, on_answer=True)),
+        dict(image=image, note="x" * 3001),
+    ]:
+        call("POST", "/quiz/validate", dict(definition, slides=[slide]), expected=422)
+    call("POST", "/quiz/validate", dict(definition, slides=[dict(image=image)] * 61), expected=422)
+    for wrong in [dict(image, id="a" * 36), dict(image, mime="image/jpeg")]:
+        call("POST", "/quiz/templates", dict(definition, slides=[dict(image=wrong)]), expected=400)

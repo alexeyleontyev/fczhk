@@ -3,8 +3,8 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Check, ClipboardCheck } from 'lucide-react'
 import { Attachment } from './attachment'
 import { VideoPlayer } from './video'
-import { AnswerChat, CommaText, Comparison, Solution } from './sheet'
-import { commaRule, kinds, stakeRule, type Game, type Question } from './types'
+import { AnswerChat, CommaText, Comparison, pairPhotos, PairPhotos, Solution } from './sheet'
+import { commaRule, kinds, scoreUnit, stakeRule, type Game, type Question } from './types'
 
 export function BoardHeader({
   g,
@@ -53,7 +53,7 @@ function rubric(q: Question) {
   if (q.fixed_stakes) return stakeRule(q)
   if (q.kind === 'commas') return commaRule(q)
   if (q.kind === 'wager') return kinds.wager
-  const partial = (q.kind === 'pairs' || q.kind === 'parts') && !q.all_or_nothing
+  const unit = scoreUnit(q)
   const points = quantity(q.points, 'балл', 'балла', 'баллов')
   const cost = q.penalty ? ' / −' + q.penalty : ''
   return (
@@ -61,7 +61,7 @@ function rubric(q: Question) {
     ' · +' +
     points +
     cost +
-    (partial ? ' за строку' : '')
+    (unit ? ' за ' + unit : '')
   )
 }
 
@@ -196,6 +196,7 @@ export function BoardQuestion({ g }: { g: Game }) {
     q.kind === 'parts' && q.items.length === 2 && q.media.some((m) => m.mime.startsWith('audio/'))
   const cover = music && reveal && q.solution && q.media.find((m) => m.mime.startsWith('image/'))
   const compare = reveal && q.compare_images
+  const photos = reveal && pairPhotos(q)
   const match = reveal && q.fixed_stakes && q.answer_chat
   const question = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
@@ -228,7 +229,12 @@ export function BoardQuestion({ g }: { g: Game }) {
         className={film ? 'q-board-question q-film' : 'q-board-question'}
         data-video-choice={videoChoice || undefined}
         data-album={cover ? true : undefined}
-        data-images={pictures && !compare ? q.media.length : undefined}
+        data-images={pictures && !compare && !photos ? q.media.length : undefined}
+        data-gallery={
+          reveal && pictures && long && ['text', 'parts'].includes(q.kind) && !compare
+            ? q.media.length
+            : undefined
+        }
         data-chat={q.answer_chat ? true : undefined}
         data-reading={prompt.length > 300 || undefined}
       >
@@ -246,7 +252,9 @@ export function BoardQuestion({ g }: { g: Game }) {
             <span>{rubric(q)}</span>
           )}
         </div>
-        {compare ? (
+        {photos ? (
+          <PairPhotos photos={photos} game={g.id} board />
+        ) : compare ? (
           <Comparison q={q} game={g.id} board />
         ) : match ? (
           <>
@@ -270,7 +278,7 @@ export function BoardQuestion({ g }: { g: Game }) {
         ) : (
           !q.answer_chat && <Prompt q={q} text={prompt} board />
         )}
-        {!compare && q.media.length > 0 && (
+        {!compare && !photos && q.media.length > 0 && (
           <div className="q-board-media">
             {q.media
               .filter((m) => m !== cover)
@@ -283,7 +291,8 @@ export function BoardQuestion({ g }: { g: Game }) {
               )}
           </div>
         )}
-        {!match && !compare && !cover && !film && (
+        {photos && q.explanation && <div className="q-pair-note">{q.explanation}</div>}
+        {!match && !compare && !photos && !cover && !film && (
           <BoardContent q={q} reveal={reveal} progress={g.comma_progress} />
         )}
       </section>

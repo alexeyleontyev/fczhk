@@ -8,6 +8,7 @@ import {
   commaRule,
   fixedStakes,
   kinds,
+  scoreUnit,
   signed,
   stakeRule,
   type Answer,
@@ -452,6 +453,44 @@ export function AnswerChat({ q }: { q: Question }) {
   )
 }
 
+// Lettered answer pictures are attached in label order. The player options are shuffled.
+export function pairPhotos(q: Question) {
+  const keys = q.solution
+  if (q.kind !== 'pairs' || !keys) return null
+  const photos = q.media.filter((m) => m.on_answer)
+  if (photos.length !== keys.length || photos.some((m) => !m.mime.startsWith('image/'))) return null
+  const labels = photos.map((_, i) => String.fromCharCode(1040 + i))
+  if (!labels.every((letter) => keys.includes(letter))) return null
+  return photos.map((media, i) => ({
+    media,
+    letter: labels[i],
+    name: q.items[keys.indexOf(labels[i])],
+  }))
+}
+
+export function PairPhotos({
+  photos,
+  game,
+  board = false,
+}: {
+  photos: NonNullable<ReturnType<typeof pairPhotos>>
+  game?: number
+  board?: boolean
+}) {
+  return (
+    <div className="q-pair-photos">
+      {photos.map(({ media, letter, name }) => (
+        <figure key={letter}>
+          <Attachment media={media} game={game} board={board} zoomable={!board} alt={name} />
+          <figcaption>
+            <b>{letter}</b> {name}
+          </figcaption>
+        </figure>
+      ))}
+    </div>
+  )
+}
+
 export function Comparison({
   q,
   game,
@@ -556,6 +595,8 @@ export function Solution({
 }
 
 export function Task({ q, game }: { q: Question; game: number }) {
+  const unit = scoreUnit(q)
+  const photos = pairPhotos(q)
   return (
     <>
       <div className="q-meta">
@@ -566,12 +607,14 @@ export function Task({ q, game }: { q: Question; game: number }) {
             {' '}
             · +{q.points}
             {q.penalty > 0 ? ' / −' + q.penalty : ''}
-            {['parts', 'pairs'].includes(q.kind) && !q.all_or_nothing ? ' за строку' : ''}
+            {unit ? ' за ' + unit : ''}
           </>
         )}
       </div>
       {!q.answer_chat && <Prompt q={q} />}
-      {q.solution && q.compare_images ? (
+      {photos ? (
+        <PairPhotos photos={photos} game={game} />
+      ) : q.solution && q.compare_images ? (
         <Comparison q={q} game={game} />
       ) : (
         q.media

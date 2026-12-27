@@ -43,6 +43,7 @@ export type Question = {
   words?: string[]
   media: Media[]
   all_or_nothing: boolean
+  per_position?: boolean
 }
 export type Editable = Question & {
   solution: string[]
@@ -73,7 +74,20 @@ export type Round = {
   show_round_scores?: boolean
   questions: Editable[]
 }
-export type Definition = { title: string; individual: boolean; rounds: Round[] }
+export type Slide = { image: Media; note: string }
+export type Definition = { title: string; individual: boolean; slides?: Slide[]; rounds: Round[] }
+export type Opening = {
+  id: number
+  phase: 'opening'
+  cursor?: string
+  version: number
+  server_time: number
+  index: number
+  image: Media
+  preload?: Media
+  count?: number
+  note?: string
+}
 export type Answer = { value: string[]; stake: number; revision: number; score?: number }
 export type Team = {
   id: number
@@ -130,6 +144,13 @@ export type Screen = 'player' | 'host' | 'board'
 export type Execute = (path: string, body: object, method?: string) => Promise<void>
 export const signed = (n: number) => (n > 0 ? '+' + n : String(n))
 export const fixedStakes = [2, 4] as const
+export function scoreUnit(q: Question) {
+  if (q.kind === 'order' && q.per_position) return 'позицию'
+  if (q.kind === 'pairs' && !q.all_or_nothing) return 'пару'
+  if (q.kind === 'parts' && !q.all_or_nothing) return 'строку'
+  return ''
+}
+
 export function stakeRule(q: Question) {
   return fixedStakes.map((s) => 'Ставка ' + s + ' → +' + (q.points + s) + ' / −' + s).join(' · ')
 }

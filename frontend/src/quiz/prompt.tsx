@@ -26,6 +26,17 @@ export function Prompt({
       </div>
     )
   }
+  const paragraphs = text.trim().split(/\n\s*\n/)
+  if ((q.kind === 'text' || q.kind === 'parts') && paragraphs.length > 1) {
+    return (
+      <div className="q-reading">
+        {paragraphs.slice(0, -1).map((part, i) => (
+          <p key={i}>{part}</p>
+        ))}
+        <Heading className="q-prompt">{paragraphs.at(-1)}</Heading>
+      </div>
+    )
+  }
   return (
     <Heading className="q-prompt">
       {board

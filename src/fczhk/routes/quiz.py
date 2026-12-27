@@ -18,7 +18,14 @@ from starlette.routing import Match
 
 from ..models import Player, QuizGame, QuizMedia, QuizTemplate
 from ..quiz import media as attachments
-from ..quiz.access import Access, SettingsEdit, access, change_access, settings_data
+from ..quiz.access import (
+    Access,
+    SettingsEdit,
+    access,
+    change_access,
+    locked_hidden_access,
+    settings_data,
+)
 from ..quiz.game import (
     Answer,
     CommaScoring,
@@ -40,13 +47,17 @@ class EditTemplate(Version):
     definition: Definition
 
 
-class OpenGame(Version):
+class FromTemplate(Version):
     template_id: int = Field(gt=0)
+
+
+class OpenGame(FromTemplate):
     testing: bool = True
 
 
 def validate_media(db, definition):
     refs = {(m.id, m.mime) for r in definition.rounds for q in r.questions for m in q.media}
+    refs.update((slide.image.id, slide.image.mime) for slide in definition.slides)
     refs.update(
         (m.id, m.mime) for r in definition.rounds for m in (r.intro_video, r.outro_video) if m
     )
@@ -185,6 +196,7 @@ def router(ctx):
                 id=t.id,
                 version=t.version,
                 title=t.definition["title"],
+                slides=len(t.definition.get("slides", [])),
                 rounds=len(t.definition["rounds"]),
                 questions=sum(len(r["questions"]) for r in t.definition["rounds"]),
             )
@@ -307,29 +319,45 @@ def router(ctx):
                 active=g.slot is not None,
             )
             for g in db.execute(query.order_by(QuizGame.id.desc()))
-            if g.state["phase"] != "cancelled"
+            if g.state["phase"] != "cancelled" and (g.state["phase"] != "opening" or rights.owner)
         ]
 
     @app.post("/games", status_code=201)
     def open_game(body: OpenGame, rights: Access = Depends(host), db: Session = database):
         testing = body.testing or rights.settings.mode != "public"
         rights.require(testing)
+        return reserve(body, rights, db, testing=testing)
+
+    @app.post("/openings", status_code=201)
+    def opening(body: FromTemplate, rights: Access = Depends(host), db: Session = database):
+        locked_hidden_access(db, rights)
+        return reserve(body, rights, db, testing=False, opening=True)
+
+    def reserve(body, rights, db, *, testing, opening=False):
         template = db.get(QuizTemplate, body.template_id, with_for_update=True)
         if not template or template.version != body.version:
             raise DomainError("Шаблон изменился. Обновите список.", 409)
+        if opening and not template.definition.get("slides"):
+            raise DomainError("Добавьте слайды вступления в шаблон")
         if db.scalar(select(QuizGame.id).where(QuizGame.slot == 1)):
             raise DomainError("Сначала завершите текущую игру", 409)
         g = QuizGame(
             template_id=template.id,
             title=template.definition["title"],
             snapshot=prepare(template.definition),
-            state=initial(),
+            state=initial(opening=opening),
             slot=1,
             testing=testing,
         )
         db.add(g)
         db.flush()
-        audit(db, rights.player.id, "quiz.open", game=g.id, testing=testing)
+        audit(
+            db,
+            rights.player.id,
+            "quiz.opening" if opening else "quiz.open",
+            game=g.id,
+            testing=testing,
+        )
         return {"id": g.id}
 
     @app.get("/games/{game_id}")
@@ -353,7 +381,7 @@ def router(ctx):
                 for p in candidates
                 if (a := access(run.db, ctx.cfg, p)).visible and (not run.game.testing or a.tester)
             ]
-        if ctx.cfg.bot_username:
+        if ctx.cfg.bot_username and data["phase"] != "opening":
             data["invite"] = f"https://t.me/{ctx.cfg.bot_username.lstrip('@')}?startapp=quiz"
         return data
 

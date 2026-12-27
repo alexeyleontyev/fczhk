@@ -5,7 +5,7 @@ from pydantic import Field
 from sqlalchemy import select
 
 from ..auth import is_owner
-from ..models import Player, QuizAccess
+from ..models import Player, QuizAccess, QuizGame
 from ..schemas import Payload
 from ..services import DomainError, audit
 
@@ -68,10 +68,28 @@ def settings_data(s):
     return dict(mode=s.mode, hosts=s.hosts, testers=s.testers, version=s.version)
 
 
+def locked_hidden_access(db, rights):
+    """Serialize a private opening and publication with manual visibility changes."""
+    if not rights.owner:
+        raise DomainError("Только владелец может провести вступление", 403)
+    current = db.get(QuizAccess, 1, with_for_update=True, populate_existing=True)
+    if current is None:
+        current = QuizAccess(id=1, mode="hidden", hosts=[], testers=[], version=0)
+        db.add(current)
+        db.flush()
+    if current.mode != "hidden":
+        raise DomainError("Для вступления выберите режим «Скрыто»", 409)
+    return current
+
+
 def change_access(db, actor, edit):
     current = db.get(QuizAccess, 1, with_for_update=True, populate_existing=True)
     if edit.version != (current.version if current else 0):
         raise DomainError("Настройки изменились. Обновите страницу.", 409)
+    if edit.mode != "hidden":
+        active = db.scalar(select(QuizGame.state).where(QuizGame.slot == 1))
+        if active and active["phase"] == "opening":
+            raise DomainError("Сначала откройте регистрацию на пульте или отмените вступление", 409)
     ids = set(edit.hosts + edit.testers)
     eligible = set(
         db.scalars(

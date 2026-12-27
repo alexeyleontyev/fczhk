@@ -616,7 +616,11 @@ test('music folder imports both stages, board plays the active clip and the remo
   }
   writeFileSync(
     dir + '/quiz.json',
-    JSON.stringify({ title, rounds: [{ title, questions: [q], extra: 0 }] }),
+    JSON.stringify({
+      title,
+      slides: [{ image: { file: 'cover.png' }, note: 'До регистрации' }],
+      rounds: [{ title, questions: [q], extra: 0 }],
+    }),
   )
   // Silent MPEG-1 Layer III frames with zeroed side information.
   const frame = Buffer.alloc(417)
@@ -651,6 +655,9 @@ test('music folder imports both stages, board plays the active clip and the remo
     await request.get('/api/quiz/templates/' + template.id, { headers })
   ).json()
   const track = definition.rounds[0].questions[0]
+  expect(definition.slides).toEqual([
+    { image: { id: track.media[2].id, mime: 'image/png' }, note: 'До регистрации' },
+  ])
   expect(track.part_aliases[1]).toEqual(['Sun', 'Солнышко'])
   const { id } = await (
     await request.post('/api/quiz/games', {
@@ -953,7 +960,12 @@ test('mobile quiz separates a passage, retries a broken image and reuses it only
         title: 'Раунд',
         mode: 'manual',
         questions: [
-          { kind: 'order', prompt: 'Вставьте знаки\n' + passage, solution: ['+', '−'] },
+          {
+            kind: 'order',
+            prompt: 'Вставьте знаки\n' + passage,
+            solution: ['+', '−'],
+            per_position: true,
+          },
           {
             kind: 'single',
             prompt: 'Узнайте эмблему',
@@ -1003,6 +1015,7 @@ test('mobile quiz separates a passage, retries a broken image and reuses it only
     await page.setViewportSize({ width: 360, height: 640 })
     await page.goto('/?screen=quiz')
     const task = page.locator('.q-player-task')
+    await expect(task.locator('.q-meta')).toContainText('+1 за позицию')
     await expect(task.locator('h2')).toHaveText('Вставьте знаки')
     await expect(task.locator('blockquote')).toHaveText(passage)
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
@@ -1045,5 +1058,203 @@ test('mobile quiz separates a passage, retries a broken image and reuses it only
     expect(requests).toBe(3)
   } finally {
     await control('cancel')
+  }
+})
+
+test('the board labels lettered pictures from the key only when answers open', async ({
+  page,
+  request,
+}) => {
+  const owner = await (await request.post('/api/auth/demo/admin')).json()
+  const headers = { Authorization: 'Bearer ' + owner.token }
+  const media = []
+  for (let i = 0; i < 2; i++) {
+    const photo = await request.post('/api/quiz/media', {
+      headers: { ...headers, 'Content-Type': 'image/webp' },
+      data: readFileSync('public/assets/club/crest.webp'),
+    })
+    media.push({ ...(await photo.json()), on_answer: true })
+  }
+  const questions = [
+    { prompt: 'Первая подсказка.\n\nВторая подсказка.\n\nНазовите город.', solution: ['Омск'] },
+    {
+      kind: 'pairs',
+      prompt: 'Соедините пары',
+      items: ['Юг', 'Север'],
+      solution: ['Б', 'А'],
+      media,
+    },
+  ]
+  const template = await (
+    await request.post('/api/quiz/templates', {
+      headers,
+      data: {
+        title: 'Фото',
+        rounds: [{ title: 'Пары', questions, extra: 0, review_mode: 'repeat' }],
+      },
+    })
+  ).json()
+  const { id } = await (
+    await request.post('/api/quiz/games', {
+      headers,
+      data: { template_id: template.id, version: template.version, testing: true },
+    })
+  ).json()
+  const path = '/api/quiz/games/' + id
+  const control = async (action = 'next') => {
+    const { version } = await (await request.get(path, { headers })).json()
+    expect(
+      (await request.post(path + '/control', { headers, data: { version, action } })).ok(),
+    ).toBe(true)
+  }
+  try {
+    await request.post(path + '/teams', { headers, data: { action: 'create', name: 'Команда' } })
+    await control()
+    await control()
+    await page.addInitScript((token) => sessionStorage.setItem('fczhk-session', token), owner.token)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await page.goto('/?screen=quiz-board')
+    await expect(page.locator('.q-reading p')).toHaveCount(2)
+    await expect(page.locator('.q-reading h2')).toHaveText('Назовите город.')
+    await control()
+    await expect(page.locator('.q-board-meta')).toContainText('за пару')
+    const labels = page.locator('.q-pair-photos figcaption')
+    await expect(labels).toHaveCount(0)
+    await control()
+    await control()
+    await control()
+    await control()
+    await expect(page.locator('.q-board-progress')).toContainText('Повтор вопроса')
+    await expect(page.locator('.q-board-meta')).toContainText('Вопрос 2')
+    await expect(labels).toHaveCount(0)
+    await control()
+    await expect(labels).toHaveText(['А Север', 'Б Юг'])
+    await expect(page.locator('.q-pair-photos img')).toHaveCount(2)
+    await page.goto('/?screen=quiz')
+    await expect(labels).toHaveText(['А Север', 'Б Юг'])
+  } finally {
+    await control('cancel')
+  }
+})
+
+test('private opening on TV follows the phone until the owner confirms registration', async ({
+  page,
+  request,
+  browser,
+}) => {
+  test.setTimeout(80000)
+  const owner = await (await request.post('/api/auth/demo/admin')).json()
+  const player = await (await request.post('/api/auth/demo/player')).json()
+  const headers = { Authorization: 'Bearer ' + owner.token }
+  const access = async () => (await request.get('/api/quiz/access', { headers })).json()
+  const original = await access()
+  const board = await browser.newPage({ viewport: { width: 1366, height: 768 } })
+  const member = await browser.newPage({ viewport: { width: 360, height: 720 } })
+  const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
+  const errors: string[] = []
+  for (const p of [page, board, member]) {
+    p.on('pageerror', (e) => errors.push(e.message))
+    if (p !== page) await autoEnterClub(p)
+    await p.addInitScript(
+      (t) => sessionStorage.setItem('fczhk-session', t),
+      p === member ? player.token : owner.token,
+    )
+  }
+  try {
+    await request.put('/api/quiz/access', { headers, data: { ...original, mode: 'hidden' } })
+    await board.goto('/?screen=quiz-board')
+    await expect(board.locator('.q-opening-crest')).toBeVisible()
+    await button(board, 'На весь экран').click()
+    await expect(board.locator('.q-board-tools')).toBeHidden()
+    await page.goto('/?screen=quiz-host')
+    await button(page, 'Пример на 10 вопросов').click()
+    await page.getByLabel('Название квиза').fill('Сюрприз для команды')
+    await page.locator('.q-slide-editor summary').click()
+    const file = (name: string, path: string) => ({
+      name,
+      mimeType: 'image/webp',
+      buffer: readFileSync('public/assets/club/' + path),
+    })
+    await page
+      .getByLabel('Добавить слайды', { exact: true })
+      .setInputFiles([file('10.webp', 'screen-previews/field.webp'), file('2.webp', 'crest.webp')])
+    await page.getByLabel('Заметки ведущего к слайду 1').fill('Напомнить о первой игре сезона')
+    await button(page, 'Переместить вправо').click()
+    await expect(page.getByLabel('Заметки ведущего к слайду 2')).toHaveValue(
+      'Напомнить о первой игре сезона',
+    )
+    await button(page, 'Переместить влево').click()
+    await button(page, 'Сохранить шаблон').click()
+    await page
+      .locator('.q-row')
+      .filter({ hasText: 'Сюрприз для команды' })
+      .getByRole('button', { name: 'Показать вступление' })
+      .click()
+    const remote = page.getByRole('region', { name: 'Пульт вступления' })
+    await expect(remote).toContainText('Напомнить о первой игре сезона')
+    await expect(remote.locator('img')).toBeVisible()
+    await expect(remote.getByRole('button', { name: 'Назад' })).toBeDisabled()
+    await expect(button(page, 'Открыть регистрацию')).toHaveCount(0)
+    const slide = board.locator('.q-opening-stage > div:not([hidden]) img')
+    await expect(slide).toHaveAttribute('alt', 'Слайд 1', { timeout: 10000 })
+    await expect(board.locator('.q-invite, .q-masthead')).toHaveCount(0)
+    expect(await board.locator('body').innerText()).not.toMatch(
+      /квиз|регистрац|Сюрприз|Напомнить|Раунд|К игре/iu,
+    )
+    expect(
+      await slide.evaluate((img: HTMLImageElement) => img.naturalWidth === img.naturalHeight),
+    ).toBe(true)
+    expect(await slide.boundingBox()).toEqual({ x: 0, y: 0, width: 1366, height: 768 })
+    await page.screenshot({ path: 'test-results/quiz-opening-remote.png' })
+    await member.goto('/?screen=quiz')
+    await expect(member.getByRole('navigation', { name: 'Главная навигация' })).toBeVisible()
+    await expect(button(member, 'Квизы')).toHaveCount(0)
+    await button(page, 'Дальше').click()
+    await expect(slide).toHaveAttribute('alt', 'Слайд 2')
+    await page.reload()
+    await expect(remote).toContainText('Слайд 2 из 2')
+    await remote.getByRole('button', { name: 'Назад' }).click()
+    await expect(slide).toHaveAttribute('alt', 'Слайд 1')
+    await expect(remote).toContainText('Слайд 1 из 2')
+    await button(page, 'Дальше').click()
+    page.once('dialog', (d) => d.dismiss())
+    await button(page, 'Открыть регистрацию').click()
+    expect((await access()).mode).toBe('hidden')
+    await expect(slide).toHaveAttribute('alt', 'Слайд 2')
+    await page.setViewportSize({ width: 320, height: 680 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await expect(remote.locator('img')).toBeVisible()
+    await expect(button(page, 'Открыть регистрацию')).toBeInViewport({ ratio: 1 })
+    const preview = await remote.locator('.q-opening-preview').boundingBox()
+    expect(preview!.width / preview!.height).toBeCloseTo(16 / 9, 2)
+    await page.screenshot({ path: 'test-results/quiz-opening-last.png' })
+    page.once('dialog', (d) => d.accept())
+    await button(page, 'Открыть регистрацию').click()
+    await expect(board.locator('.q-invite svg')).toBeVisible()
+    await expect(board.locator('.q-board-tools')).toBeHidden()
+    await expect(board.locator('.q-opening-stage')).toHaveCount(0)
+    await expect(board.locator('.q-nameplate')).not.toContainText('Тест')
+    await member.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await button(member, 'Квизы').click()
+    await member.getByLabel('Название команды').fill('Пятница')
+    await button(member, 'Создать команду').click()
+    await expect(board.getByText('Пятница', { exact: true })).toBeVisible()
+    await button(page, 'Начать игру').click()
+    await expect(button(page, 'Открыть раунд')).toBeVisible()
+    expect(errors).toEqual([])
+  } finally {
+    await board.close()
+    await member.close()
+    const games = await (await request.get('/api/quiz/games', { headers })).json()
+    for (const g of games) {
+      if (!g.active || g.title !== 'Сюрприз для команды') continue
+      const path = '/api/quiz/games/' + g.id
+      const { version } = await (await request.get(path, { headers })).json()
+      await request.post(path + '/control', { headers, data: { version, action: 'cancel' } })
+    }
+    await request.put('/api/quiz/access', {
+      headers,
+      data: { ...original, version: (await access()).version },
+    })
   }
 })

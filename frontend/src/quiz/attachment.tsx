@@ -56,11 +56,13 @@ export function Attachment({
   game,
   board = false,
   zoomable = false,
+  alt = 'Иллюстрация к вопросу',
 }: {
   media: Media
   game?: number
   board?: boolean
   zoomable?: boolean
+  alt?: string
 }) {
   const picture = media.mime.startsWith('image/')
   const cache = useContext(Cache)
@@ -118,7 +120,7 @@ export function Attachment({
     const preview = (
       <img
         src={url}
-        alt="Иллюстрация к вопросу"
+        alt={alt}
         onError={() => {
           cache?.remove(path)
           fail('Не удалось показать изображение.')

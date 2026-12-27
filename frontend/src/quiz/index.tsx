@@ -6,9 +6,18 @@ import { fetchJson as api, ApiError } from '../api'
 import { Button } from '../ui'
 import type { Player } from '../types'
 import { Library } from './editor'
+import { OpeningBoard, OpeningRemote } from './opening'
 import { Controls, PermissionsPanel, Review, SheetProgress, TeamList } from './host'
 import { CommaText, Sheet, Solution, Task, HostNote } from './sheet'
-import { commaRule, modes, signed, type Execute, type Game, type Screen } from './types'
+import {
+  commaRule,
+  modes,
+  signed,
+  type Execute,
+  type Game,
+  type Opening,
+  type Screen,
+} from './types'
 import { BoardHeader, BoardQuestion, quantity } from './board'
 import { PlayerVideo, VideoPlayer } from './video'
 import styles from './quiz.css?inline'
@@ -234,16 +243,16 @@ function Live({
   me,
   people,
   reload,
-  denied,
+  refreshAccess,
 }: {
   id: number
   display: Screen
   me: Player
   people: Player[]
   reload: () => void
-  denied: () => void
+  refreshAccess: () => void
 }) {
-  const [game, set] = useState<Game>()
+  const [game, set] = useState<Game | Opening>()
   const [error, fail] = useState(''),
     [connection, warn] = useState(''),
     [busy, wait] = useState(false)
@@ -266,22 +275,23 @@ function Live({
       if (!immediate && current?.cursor) {
         // Keep answer progress fresh without broadcasting every keystroke.
         // Automatic transitions use the server clock even when the host is idle.
-        const playing = current.phase === 'play' || current.phase === 'extra'
+        const state = current
+        const playing = state.phase === 'play' || state.phase === 'extra'
         let ms = display !== 'board' && playing ? 1150 : 4000
-        if (playing && current.paused_at === null) {
-          for (const due of [current.deadline, current.limit]) {
-            if (due && due > current.server_time)
-              ms = Math.min(ms, Math.ceil((due - current.server_time) * 1000))
+        if (playing && state.paused_at === null) {
+          for (const due of [state.deadline, state.limit]) {
+            if (due && due > state.server_time)
+              ms = Math.min(ms, Math.ceil((due - state.server_time) * 1000))
           }
         }
-        const step = current.comma_progress?.next_at
-        if (step && current.paused_at === null)
-          ms = Math.min(ms, Math.max(20, Math.ceil((step - current.server_time) * 1000)))
+        const step =
+          state.phase === 'reveal' && state.paused_at === null && state.comma_progress?.next_at
+        if (step) ms = Math.min(ms, Math.max(20, Math.ceil((step - state.server_time) * 1000)))
         query.set('since', current.cursor)
         query.set('wait_ms', String(ms))
       }
       try {
-        const next = await api<Game>(path + '?' + query, 'GET', undefined, signal)
+        const next = await api<Game | Opening>(path + '?' + query, 'GET', undefined, signal)
         if (signal.aborted) return
         current = next
         set((old) => (!old || next.server_time >= old.server_time ? next : old))
@@ -291,7 +301,7 @@ function Live({
         if (signal.aborted) return
         if (e instanceof ApiError && [403, 404].includes(e.status)) {
           set(undefined)
-          denied()
+          refreshAccess()
           reload()
         } else {
           warn((e as Error).message)
@@ -316,8 +326,16 @@ function Live({
     fail('')
     try {
       await api(path + '/' + action, method, body)
-      const next = await api<Game>(path + '?display=' + display)
+      if (game?.phase === 'opening' && 'action' in body && body.action === 'cancel') {
+        reload()
+        return
+      }
+      const next = await api<Game | Opening>(path + '?display=' + display)
       set((old) => (!old || next.server_time >= old.server_time ? next : old))
+      if (game?.phase === 'opening' && next.phase === 'lobby') {
+        refreshAccess()
+        window.scrollTo(0, 0)
+      }
       if (next.phase === 'finished') reload()
     } catch (e) {
       fail((e as Error).message)
@@ -325,7 +343,27 @@ function Live({
       wait(false)
     }
   }
-  if (!game) return <p role="status">{connection || 'Загружаем игру…'}</p>
+  if (!game && board)
+    return (
+      <div className="q-opening-stage" role="status">
+        {connection}
+      </div>
+    )
+  if (!game) return <p role="status">{connection || 'Загружаем…'}</p>
+  if (game.phase === 'opening') {
+    if (board) return <OpeningBoard show={game} />
+    if (!host) return <p>Показ идёт. Откройте вкладку «Ведущий» для управления.</p>
+    return (
+      <>
+        {(error || connection) && (
+          <p role="alert" className="alert error">
+            {error || connection}
+          </p>
+        )}
+        <OpeningRemote show={game} execute={execute} busy={busy} />
+      </>
+    )
+  }
   const g = game
   const clip = g.round_video
   const phaseLabel =
@@ -539,12 +577,13 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
     board = display === 'board'
   const people = players.filter((p) => !p.guest)
   const active = games.find((g) => g.active)
-  const id = active?.id ?? history ?? games[0]?.id
+  const standby = board && role.mode === 'hidden' && !active && !history
+  const id = standby ? undefined : (active?.id ?? history ?? games[0]?.id)
   function reload() {
     reset((n) => n + 1)
     pick(undefined)
   }
-  function denied() {
+  function refreshAccess() {
     void refresh().catch(() => fail('Проверьте доступ и соединение.'))
   }
   useEffect(() => {
@@ -557,6 +596,14 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
       try {
         const games = await api<Summary[]>('/quiz/games')
         if (current) {
+          // Keep the result of a game shown live, but never project an old
+          // game's results when setting up the screen for a private talk.
+          if (board)
+            pick(
+              (previous) =>
+                games.find((g) => g.active)?.id ??
+                (games.some((g) => g.id === previous) ? previous : undefined),
+            )
           set(games)
           fail('')
           ready(true)
@@ -565,7 +612,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
         if (!current) return
         if (e instanceof ApiError && e.status === 404) {
           set([])
-          denied()
+          refreshAccess()
         } else fail((e as Error).message)
       } finally {
         loading = false
@@ -577,7 +624,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
       current = false
       clearInterval(timer)
     }
-  }, [access, serial, active?.id, role.mode])
+  }, [access, board, serial, active?.id, role.mode])
   return (
     <div className={'quiz ' + (board ? 'q-board' : '')}>
       <style>{styles + boardStyles}</style>
@@ -596,7 +643,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
             </Button>
           )}
           <Button className="ghost compact" onClick={() => navigate('quiz')}>
-            К игре
+            {role.mode === 'hidden' ? 'Назад' : 'К игре'}
           </Button>
         </div>
       ) : (
@@ -651,7 +698,12 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
               {error}
             </p>
           )}
-          {loaded && !id && board && (
+          {standby && (
+            <div className="q-opening-stage">
+              <img className="q-opening-crest" src="/assets/club/crest.svg" alt="Жёлтый Колобок" />
+            </div>
+          )}
+          {loaded && !id && board && !standby && (
             <>
               <BoardHeader phase="Ждём старта" />
               <h2>Здесь появятся команды, когда ведущий откроет регистрацию.</h2>
@@ -680,7 +732,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
               me={me}
               people={people}
               reload={reload}
-              denied={denied}
+              refreshAccess={refreshAccess}
             />
           )}
           {host && loaded && (

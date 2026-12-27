@@ -1,15 +1,17 @@
 import { Attachment } from './attachment'
 import { Prompt } from './prompt'
-import { AnswerChat, HostNote } from './sheet'
+import { AnswerChat, HostNote, pairPhotos, PairPhotos } from './sheet'
 import { useEffect, useRef, useState } from 'react'
 import { fetchJson as api, uploadMedia } from '../api'
 import { Button } from '../ui'
 import { VideoPlayer } from './video'
 import { checkedFile, FolderImport } from './bundle'
+import { SlideEditor, SlidePreview } from './opening'
 import {
   commaRule,
   kinds,
   modes,
+  scoreUnit,
   signed,
   stakeRule,
   type CommaRate,
@@ -36,6 +38,7 @@ const blank = (kind: Editable['kind'] = 'text'): Editable => ({
   seconds: 0,
   media: [],
   all_or_nothing: false,
+  per_position: undefined,
 })
 const newRound = (): Round => ({
   title: '',
@@ -50,7 +53,14 @@ const newRound = (): Round => ({
   auto: false,
   questions: [blank()],
 })
-type Template = { id: number; title: string; version: number; rounds: number; questions: number }
+type Template = {
+  id: number
+  title: string
+  version: number
+  rounds: number
+  questions: number
+  slides: number
+}
 type Draft = { id?: number; version?: number; definition: Definition }
 
 function Count({
@@ -268,6 +278,7 @@ function EditQuestion({
     </label>
   )
   const paired = q.kind === 'pairs' || q.kind === 'parts'
+  const unit = scoreUnit(q)
   function mediaOption(
     index: number,
     key: 'send_to_players' | 'autoplay' | 'on_answer',
@@ -434,6 +445,16 @@ function EditQuestion({
           onChange={(e) => update({ answer_chat: e.target.value })}
         />
       </label>
+      {q.kind === 'order' && (
+        <label className="q-check">
+          <input
+            type="checkbox"
+            checked={!!q.per_position}
+            onChange={(e) => update({ per_position: e.target.checked, all_or_nothing: false })}
+          />
+          Начислять баллы за каждую верную позицию
+        </label>
+      )}
       {paired && (
         <label className="q-check">
           <input
@@ -459,14 +480,14 @@ function EditQuestion({
           q.kind !== 'wager' && (
             <>
               <Count
-                label={paired && !q.all_or_nothing ? 'За каждую строку' : 'За верный ответ'}
+                label={unit ? 'За каждую ' + unit : 'За верный ответ'}
                 value={q.points}
                 min={1}
                 max={100}
                 onChange={(points) => update({ points })}
               />
               <Count
-                label="Штраф за ошибку"
+                label={unit ? 'Штраф за неверную ' + unit : 'Штраф за ошибку'}
                 value={q.penalty}
                 max={100}
                 onChange={(penalty) => update({ penalty })}
@@ -792,7 +813,11 @@ function Editor({
             setBusy={fileBusy}
             append
             onLoad={(d) => {
-              set({ ...def, rounds: [...def.rounds, ...d.rounds] })
+              set({
+                ...def,
+                rounds: [...def.rounds, ...d.rounds],
+                slides: [...(def.slides ?? []), ...(d.slides ?? [])],
+              })
               round(def.rounds.length)
               question(0)
               window.scrollTo(0, 0)
@@ -801,6 +826,11 @@ function Editor({
           <small>В JSON входят ответы. Медиафайлы остаются на сервере.</small>
         </aside>
         <section className="q-edit-body">
+          <SlideEditor
+            slides={def.slides ?? []}
+            update={(slides) => set({ ...def, slides })}
+            setBusy={fileBusy}
+          />
           <details className="q-round-settings" key={ri} open={!draft.definition.rounds[ri]?.title}>
             <summary>
               {r.title || 'Параметры раунда'} <small>{modes[r.mode]} · Настроить раунд</small>
@@ -1025,6 +1055,7 @@ function TemplatePreview({ definition, close }: { definition: Definition; close:
     setReveal(false)
   }
   const answerFiles = reveal && q?.media.some((m) => m.on_answer)
+  const photos = reveal && q && pairPhotos(q)
   const compare =
     reveal &&
     round.review_mode === 'compare' &&
@@ -1044,6 +1075,7 @@ function TemplatePreview({ definition, close }: { definition: Definition; close:
         </Button>
       </div>
       <small>Просмотр ведущего · Игра не запущена</small>
+      {!!definition.slides?.length && <SlidePreview slides={definition.slides} />}
       <label>
         Раунд
         <select
@@ -1085,21 +1117,26 @@ function TemplatePreview({ definition, close }: { definition: Definition; close:
           <div className="q-row">
             <div className="q-meta">
               Вопрос {qi + 1} из {last + 1} · {kinds[q.kind]}
+              {scoreUnit(q) && ' · +' + q.points + ' за ' + scoreUnit(q)}
             </div>
             <Button className="secondary" onClick={() => setReveal(!reveal)}>
               {reveal ? 'Скрыть ответ' : 'Показать ответ'}
             </Button>
           </div>
           <Prompt q={q} />
-          {q.media
-            .filter((m) => compare || !!m.on_answer === answerFiles)
-            .map((m, i) =>
-              m.mime.startsWith('image/') ? (
-                <Attachment key={m.id + '-' + i} media={m} />
-              ) : (
-                <VideoPlayer key={m.id + '-' + i} media={m} />
-              ),
-            )}
+          {photos ? (
+            <PairPhotos photos={photos} />
+          ) : (
+            q.media
+              .filter((m) => compare || !!m.on_answer === answerFiles)
+              .map((m, i) =>
+                m.mime.startsWith('image/') ? (
+                  <Attachment key={m.id + '-' + i} media={m} />
+                ) : (
+                  <VideoPlayer key={m.id + '-' + i} media={m} />
+                ),
+              )
+          )}
           {!reveal && q.kind === 'commas' && (
             <p className="q-preview">
               {commaPositions(q.solution[0])
@@ -1257,7 +1294,9 @@ export function Library({
           )}
           {canOpen && mode !== 'public' && (
             <p>
-              В этом режиме все игры тестовые. Они останутся закрытыми и после открытия раздела.
+              {mode === 'hidden' && list.some((t) => t.slides)
+                ? 'Во время вступления раздел скрыт. На последнем слайде можно открыть регистрацию для всего клуба. Для репетиции отмените показ или запустите тестовую игру.'
+                : 'В этом режиме все игры тестовые. Они останутся закрытыми и после открытия раздела.'}
             </p>
           )}
           {list.map((t) => (
@@ -1266,7 +1305,13 @@ export function Library({
                 <strong>{t.title}</strong>
                 <small>
                   Раундов {t.rounds} · Вопросов {t.questions}
+                  {t.slides > 0 && ' · Слайдов ' + t.slides}
                 </small>
+                {canOpen && t.slides > 0 && mode !== 'hidden' && (
+                  <small>
+                    Для показа вступления владельцу нужно выбрать «Скрыто» на вкладке «Доступ».
+                  </small>
+                )}
               </div>
               <div className="q-actions">
                 <Button
@@ -1293,6 +1338,7 @@ export function Library({
                 </Button>
                 {canOpen && (
                   <Button
+                    className={t.slides && mode === 'hidden' ? 'secondary' : ''}
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
@@ -1311,7 +1357,23 @@ export function Library({
                       })
                     }
                   >
-                    Открыть регистрацию
+                    {t.slides && mode === 'hidden' ? 'Тест без вступления' : 'Открыть регистрацию'}
+                  </Button>
+                )}
+                {canOpen && mode === 'hidden' && t.slides > 0 && (
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await api('/quiz/openings', 'POST', {
+                          template_id: t.id,
+                          version: t.version,
+                        })
+                        opened()
+                      })
+                    }
+                  >
+                    Показать вступление
                   </Button>
                 )}
               </div>

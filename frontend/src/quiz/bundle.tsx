@@ -41,7 +41,9 @@ async function readFolder(files: File[], status: (s: string) => void) {
   const json = root.get('quiz.json')
   if (!json || json.size > 5 * 1024 * 1024)
     throw Error('Выберите папку с quiz.json размером до 5 МБ и файлами раунда')
-  const source: { rounds: FolderRound[] } = JSON.parse(await json.text())
+  const source: { rounds: FolderRound[]; slides?: { image: Entry; note?: string }[] } = JSON.parse(
+    await json.text(),
+  )
   if (!Array.isArray(source?.rounds) || !source.rounds.every((r) => Array.isArray(r?.questions)))
     throw Error('В quiz.json нужны раунды с вопросами')
   const pending = new Map<string, File>()
@@ -52,8 +54,19 @@ async function readFolder(files: File[], status: (s: string) => void) {
     if (roundVideo && (!checked.type.startsWith('video/') || ref.on_answer))
       throw Error('Проверьте видео раунда «' + file.name + '»')
     pending.set(file.name, checked)
+    return checked
   }
   // Check all text and file references before uploading anything.
+  const slides = source.slides ?? []
+  if (!Array.isArray(slides) || slides.length > 60)
+    throw Error('Во вступлении может быть до 60 слайдов.')
+  for (const slide of slides) {
+    const file = collect(slide?.image)
+    if (!file.type.startsWith('image/') || slide.image.on_answer)
+      throw Error('Проверьте изображение слайда «' + file.name + '»')
+    if (slide.note !== undefined && (typeof slide.note !== 'string' || slide.note.length > 3000))
+      throw Error('В заметках к слайду допустимо до 3000 символов.')
+  }
   const rounds = source.rounds.map(({ intro_video, outro_video, questions, ...settings }) => {
     if (intro_video) collect(intro_video, true)
     if (outro_video) collect(outro_video, true)
@@ -67,13 +80,22 @@ async function readFolder(files: File[], status: (s: string) => void) {
       }),
     }
   })
-  const definition = await fetchJson<Definition>('/quiz/validate', 'POST', { ...source, rounds })
+  const definition = await fetchJson<Definition>('/quiz/validate', 'POST', {
+    ...source,
+    slides: [],
+    rounds,
+  })
   const uploaded = new Map<string, Media>()
   for (const [name, file] of pending) {
     status('Загрузка файлов · ' + (uploaded.size + 1) + ' из ' + pending.size)
     uploaded.set(name, await uploadMedia('/quiz/media', file))
   }
   const resolve = ({ file, ...flags }: Entry): Media => ({ ...flags, ...uploaded.get(file)! })
+  if (slides.length)
+    definition.slides = slides.map(({ image, note }) => ({
+      image: resolve(image),
+      note: note ?? '',
+    }))
   definition.rounds.forEach((round, i) => {
     const original = source.rounds[i]
     if (original.intro_video) round.intro_video = resolve(original.intro_video)

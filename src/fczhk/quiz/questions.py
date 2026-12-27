@@ -95,10 +95,13 @@ class Question(Payload):
     )
     seconds: int = Field(default=0, ge=0, le=7200, strict=True)
     all_or_nothing: bool = False
+    per_position: bool = Field(default=False, strict=True, exclude_if=lambda enabled: not enabled)
 
     @model_validator(mode="after")
     def consistent(self):
         keys = self.solution
+        if self.per_position and (self.kind != "order" or self.all_or_nothing):
+            raise ValueError("Баллы за позиции доступны только для порядка с частичным зачётом")
         if self.fixed_stakes:
             if self.kind != "single" or self.penalty:
                 raise ValueError("Для ставок нужен один вариант ответа без отдельного штрафа")
@@ -189,9 +192,21 @@ class Round(Payload):
         return self
 
 
+class Slide(Payload):
+    image: Media
+    note: str = Field(default="", max_length=3000)
+
+    @model_validator(mode="after")
+    def image_only(self):
+        if not self.image.mime.startswith("image/") or self.image.on_answer:
+            raise ValueError("Для слайда выберите изображение PNG, JPEG или WebP")
+        return self
+
+
 class Definition(Payload):
     title: Label
     individual: bool = False
+    slides: list[Slide] = Field(default_factory=list, max_length=60, exclude_if=lambda v: not v)
     rounds: list[Round] = Field(min_length=1, max_length=20)
 
     @model_validator(mode="after")
@@ -306,6 +321,10 @@ def grade(q, entry, closest=None):
         )
     if not any(value):
         return 0
+    if kind == "order" and q.get("per_position"):
+        # An unfinished sequence can still have correct positions at the start.
+        hits = sum(a == b for a, b in zip(value, key, strict=False))
+        return hits * q["points"] - (len(value) - hits) * q["penalty"]
     if kind in ("pairs", "parts"):
         if kind == "pairs":
             hits = sum(a == b for a, b in zip(value, key, strict=True))

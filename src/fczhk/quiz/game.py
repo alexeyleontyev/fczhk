@@ -11,7 +11,7 @@ from .. import db as clock
 from ..models import Player, QuizGame, QuizTeam
 from ..schemas import Payload, Version
 from ..services import DomainError, audit
-from .access import access
+from .access import access, locked_hidden_access, settings_data
 from .questions import (
     Penalty,
     Reward,
@@ -32,6 +32,9 @@ class TeamEdit(Payload):
 
 class Control(Version):
     action: Literal[
+        "previous_slide",
+        "next_slide",
+        "register",
         "next",
         "pause",
         "resume",
@@ -88,9 +91,9 @@ class Mark(Version):
     score: int = Field(ge=-1000000, le=1000000)
 
 
-def initial():
+def initial(*, opening=False):
     return dict(
-        phase="lobby",
+        phase="opening" if opening else "lobby",
         round=0,
         index=0,
         presented=0,
@@ -121,7 +124,11 @@ def total(team, before):
 class Run:
     def __init__(self, db, rights, game_id):
         game = db.get(QuizGame, game_id, with_for_update=True, populate_existing=True)
-        if not game or game.state["phase"] == "cancelled":
+        if (
+            not game
+            or game.state["phase"] == "cancelled"
+            or (game.state["phase"] == "opening" and not rights.owner)
+        ):
             raise DomainError("Не найдено", 404)
         rights.require(game.testing)
         self.db, self.rights, self.game = db, rights, game
@@ -401,6 +408,8 @@ class Run:
         if action == "cancel":
             self.change("cancelled")
             self.game.slot = None
+        elif s["phase"] == "opening":
+            self.opening_control(action)
         elif action in ("show_scores", "hide_scores"):
             # Presentation only. Leave timers, media, scoring and player sheets untouched.
             if action == "show_scores":
@@ -471,6 +480,24 @@ class Run:
             game=self.game.id,
             command=cmd.model_dump(),
         )
+
+    def opening_control(self, action):
+        # A reserved slot has no teams or timers. Only an explicit confirmation
+        # on the last slide can publish the section, in the same transaction.
+        index = self.s["index"]
+        count = len(self.game.snapshot["slides"])
+        if action == "register" and index == count - 1 and not self.game.testing:
+            settings = locked_hidden_access(self.db, self.rights)
+            settings.mode = "public"
+            settings.version += 1
+            audit(self.db, self.rights.player.id, "quiz.access", **settings_data(settings))
+            self.change("lobby", index=0)
+        elif action == "next_slide" and index + 1 < count:
+            self.change("opening", index=index + 1)
+        elif action == "previous_slide" and index > 0:
+            self.change("opening", index=index - 1)
+        else:
+            conflict()
 
     def set_comma_scoring(self, cmd: CommaScoring):
         self.rights.require_host()
@@ -560,7 +587,7 @@ class Run:
 
     def visible_questions(self):
         phase = self.s["phase"]
-        if phase in ("lobby", "intro"):
+        if phase in ("opening", "lobby", "intro"):
             return []
         if phase in ("play", "extra"):
             return self.questions[: self.s["index"] + 1]
@@ -580,6 +607,22 @@ class Run:
         host = display == "host"
         if host:
             self.rights.require_host()
+        if s["phase"] == "opening":
+            slides = self.game.snapshot["slides"]
+            i = s["index"]
+            data = dict(
+                id=self.game.id,
+                phase="opening",
+                version=self.game.version,
+                server_time=self.at,
+                index=i,
+                image=slides[i]["image"],
+            )
+            if host:
+                data.update(count=len(slides), note=slides[i]["note"])
+            if display == "board" and i + 1 < len(slides):
+                data["preload"] = slides[i + 1]["image"]
+            return data
         video = host or (display == "board" and self.rights.host)
         clip = self.round_video()
         if clip and not (video or (display == "player" and clip.get("send_to_players") is True)):
