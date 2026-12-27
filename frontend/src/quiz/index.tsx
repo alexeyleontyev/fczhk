@@ -579,6 +579,8 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
   const people = players.filter((p) => !p.guest)
   const active = games.find((g) => g.active)
   const standby = board && manager && role.mode !== 'public' && !active && !history
+  // A private opening reserves a non-test slot before the section is published.
+  const privateOpening = role.mode === 'testing' && active?.testing === false
   const id = standby ? undefined : (active?.id ?? history ?? games[0]?.id)
   function reload() {
     reset((n) => n + 1)
@@ -644,7 +646,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
             </Button>
           )}
           <Button className="ghost compact" onClick={() => navigate('quiz')}>
-            {manager && role.mode !== 'public' ? 'Назад' : 'К игре'}
+            {role.mode === 'hidden' || standby || privateOpening ? 'Назад' : 'К игре'}
           </Button>
         </div>
       ) : (
