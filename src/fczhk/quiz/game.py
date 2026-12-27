@@ -11,7 +11,7 @@ from .. import db as clock
 from ..models import Player, QuizGame, QuizTeam
 from ..schemas import Payload, Version
 from ..services import DomainError, audit
-from .access import access, locked_hidden_access, publish_to_club
+from .access import access, locked_opening_access, publish_to_club
 from .questions import (
     Penalty,
     Reward,
@@ -127,7 +127,7 @@ class Run:
         if (
             not game
             or game.state["phase"] == "cancelled"
-            or (game.state["phase"] == "opening" and not rights.owner)
+            or (game.state["phase"] == "opening" and not rights.manager)
         ):
             raise DomainError("Не найдено", 404)
         rights.require(game.testing)
@@ -487,7 +487,7 @@ class Run:
         index = self.s["index"]
         count = len(self.game.snapshot["slides"])
         if action == "register" and index == count - 1 and not self.game.testing:
-            settings = locked_hidden_access(self.db, self.rights)
+            settings = locked_opening_access(self.db, self.rights)
             publish_to_club(self.db, self.rights.player, settings)
             self.change("lobby", index=0)
         elif action == "next_slide" and index + 1 < count:

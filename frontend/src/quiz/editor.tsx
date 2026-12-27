@@ -1174,6 +1174,7 @@ export function Library({
   canOpen,
   mode,
   tester,
+  manager,
   publishVersion,
   refresh,
   opened,
@@ -1181,6 +1182,7 @@ export function Library({
   canOpen: boolean
   mode: string
   tester: boolean
+  manager: boolean
   publishVersion?: number
   refresh: () => Promise<void>
   opened: () => void
@@ -1190,6 +1192,7 @@ export function Library({
   const [draft, edit] = useState<Draft | null>(null)
   const [busy, wait] = useState(false),
     [error, fail] = useState('')
+  const canPresent = manager && mode !== 'public'
   const [test, testing] = useState(mode !== 'public' || tester)
   async function run(fn: () => Promise<void>) {
     wait(true)
@@ -1302,7 +1305,7 @@ export function Library({
                   void run(async () => {
                     if (
                       !confirm(
-                        'Открыть раздел «Квизы» всем участникам клуба? Тестовые игры останутся закрытыми. Вернуть закрытый режим сможет только владелец.',
+                        'Открыть раздел «Квизы» всем участникам клуба? Тестовые игры останутся закрытыми. Регистрацию нужно будет открыть отдельно.',
                       )
                     )
                       return
@@ -1324,8 +1327,8 @@ export function Library({
           )}
           {canOpen && mode !== 'public' && (
             <p>
-              {mode === 'hidden' && list.some((t) => t.slides)
-                ? 'Во время вступления раздел скрыт. На последнем слайде можно открыть регистрацию для всего клуба. Для репетиции отмените показ или запустите тестовую игру.'
+              {canPresent && list.some((t) => t.slides)
+                ? 'До конца вступления доступ останется ограниченным. На последнем слайде можно открыть регистрацию для всего клуба. Для репетиции отмените показ или запустите тестовую игру.'
                 : 'В этом режиме все игры тестовые. Они останутся закрытыми и после открытия раздела.'}
             </p>
           )}
@@ -1337,9 +1340,9 @@ export function Library({
                   Раундов {t.rounds} · Вопросов {t.questions}
                   {t.slides > 0 && ' · Слайдов ' + t.slides}
                 </small>
-                {canOpen && t.slides > 0 && mode !== 'hidden' && (
+                {canOpen && t.slides > 0 && !canPresent && (
                   <small>
-                    Для показа вступления владельцу нужно выбрать «Скрыто» на вкладке «Доступ».
+                    Вступление доступно управляющим квизами в режиме «Скрыто» или «Закрытый тест».
                   </small>
                 )}
               </div>
@@ -1368,7 +1371,7 @@ export function Library({
                 </Button>
                 {canOpen && (
                   <Button
-                    className={t.slides && mode === 'hidden' ? 'secondary' : ''}
+                    className={t.slides && canPresent ? 'secondary' : ''}
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
@@ -1387,10 +1390,10 @@ export function Library({
                       })
                     }
                   >
-                    {t.slides && mode === 'hidden' ? 'Тест без вступления' : 'Открыть регистрацию'}
+                    {t.slides && canPresent ? 'Тест без вступления' : 'Открыть регистрацию'}
                   </Button>
                 )}
-                {canOpen && mode === 'hidden' && t.slides > 0 && (
+                {canOpen && canPresent && t.slides > 0 && (
                   <Button
                     disabled={busy}
                     onClick={() =>

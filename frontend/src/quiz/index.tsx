@@ -570,14 +570,15 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
     [serial, reset] = useState(0)
   const [history, pick] = useState<number>()
   const role = me.quiz!
-  const access = screen === 'quiz-access' && me.is_owner
+  const manager = role.manager || !!me.is_owner
+  const access = screen === 'quiz-access' && manager
   const display: Screen =
     screen === 'quiz-board' ? 'board' : screen === 'quiz-host' && role.host ? 'host' : 'player'
   const host = display === 'host',
     board = display === 'board'
   const people = players.filter((p) => !p.guest)
   const active = games.find((g) => g.active)
-  const standby = board && role.mode === 'hidden' && !active && !history
+  const standby = board && manager && role.mode !== 'public' && !active && !history
   const id = standby ? undefined : (active?.id ?? history ?? games[0]?.id)
   function reload() {
     reset((n) => n + 1)
@@ -643,7 +644,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
             </Button>
           )}
           <Button className="ghost compact" onClick={() => navigate('quiz')}>
-            {role.mode === 'hidden' ? 'Назад' : 'К игре'}
+            {manager && role.mode !== 'public' ? 'Назад' : 'К игре'}
           </Button>
         </div>
       ) : (
@@ -666,7 +667,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
                   Ведущий
                 </button>
               )}
-              {me.is_owner && (
+              {manager && (
                 <button
                   className="q-pick"
                   aria-pressed={!!access}
@@ -680,11 +681,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
               </button>
             </div>
             <span className="q-meta">
-              {
-                { hidden: 'Только владелец', testing: 'Закрытый тест', public: 'Для всего клуба' }[
-                  role.mode
-                ]
-              }
+              {{ hidden: 'Скрыто', testing: 'Закрытый тест', public: 'Для всего клуба' }[role.mode]}
             </span>
           </div>
         </>
@@ -739,6 +736,7 @@ export default function Quiz({ me, players, screen, navigate, refresh }: Props) 
             <Library
               mode={role.mode}
               tester={role.tester}
+              manager={manager}
               publishVersion={role.publish_version}
               refresh={refresh}
               canOpen={!active}

@@ -27,6 +27,7 @@ export type Player = TelegramProfile & {
     tester: boolean
     mode: 'hidden' | 'testing' | 'public'
     publish_version?: number
+    manager?: boolean
   }
   ratings?: { field: Average; keeper: Average }
   my_ratings?: Record<Position, OwnRating | null>

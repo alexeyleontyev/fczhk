@@ -23,7 +23,7 @@ from ..quiz.access import (
     SettingsEdit,
     access,
     change_access,
-    locked_hidden_access,
+    locked_opening_access,
     open_before_game,
     settings_data,
 )
@@ -115,6 +115,10 @@ def router(ctx):
         rights.require_host()
         return rights
 
+    def manager(rights: Access = Depends(viewer)):
+        rights.require_manager()
+        return rights
+
     # One active game and one API process. The signal contains no game data.
     # A missed notification or server restart only costs a bounded refresh.
     pulse = asyncio.Event()
@@ -170,14 +174,19 @@ def router(ctx):
         return FileResponse(bundle, media_type="text/javascript")
 
     @app.get("/access")
-    def permissions(p: Player = Depends(ctx.owner), rights: Access = Depends(viewer)):
-        return settings_data(rights.settings)
+    def permissions(rights: Access = Depends(manager), db: Session = database):
+        data = settings_data(rights.settings)
+        if not rights.owner:
+            data["owner_player_id"] = db.scalar(
+                select(Player.id).where(Player.telegram_id == ctx.cfg.owner_id)
+            )
+        return data
 
     @app.put("/access", dependencies=[Depends(publish, scope="function")])
     def update_permissions(
-        body: SettingsEdit, p: Player = Depends(ctx.owner), db: Session = database
+        body: SettingsEdit, rights: Access = Depends(manager), db: Session = database
     ):
-        return change_access(db, p, body)
+        return change_access(db, ctx.cfg, rights.player, body)
 
     @app.post("/access/open", dependencies=[Depends(publish, scope="function")])
     def open_access(body: Version, rights: Access = Depends(host), db: Session = database):
@@ -324,7 +333,7 @@ def router(ctx):
                 active=g.slot is not None,
             )
             for g in db.execute(query.order_by(QuizGame.id.desc()))
-            if g.state["phase"] != "cancelled" and (g.state["phase"] != "opening" or rights.owner)
+            if g.state["phase"] != "cancelled" and (g.state["phase"] != "opening" or rights.manager)
         ]
 
     @app.post("/games", status_code=201)
@@ -339,7 +348,7 @@ def router(ctx):
 
     @app.post("/openings", status_code=201)
     def opening(body: FromTemplate, rights: Access = Depends(host), db: Session = database):
-        locked_hidden_access(db, rights)
+        locked_opening_access(db, rights)
         return reserve(body, rights, db, testing=False, opening=True)
 
     def reserve(body, rights, db, *, testing, opening=False):

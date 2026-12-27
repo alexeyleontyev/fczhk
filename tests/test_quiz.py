@@ -1670,7 +1670,7 @@ def test_private_opening_then_public_registration_in_same_game(env, call):
     assert control(call, url)["phase"] == "play"
 
 
-def test_opening_requires_hidden_owner_and_cancellation_does_not_publish(env, call):
+def test_opening_requires_closed_access_and_cancellation_does_not_publish(env, call):
     template, definition = opening_template(env, call)
     call("POST", "/quiz/openings", dict(template, version=2), expected=409)
     game = call("POST", "/quiz/openings", template, expected=201)
@@ -1691,6 +1691,7 @@ def test_opening_requires_hidden_owner_and_cancellation_does_not_publish(env, ca
     permissions(call, "testing", testers=[player], hosts=[player])
     call("POST", "/quiz/openings", template, role="player", expected=403)
     call("POST", "/quiz/openings", template, expected=409)
+    call("POST", "/quiz/openings", dict(template, version=2), expected=400)
     permissions(call, "public")
     call("POST", "/quiz/openings", template, expected=409)
 
@@ -1748,3 +1749,58 @@ def test_only_configured_host_may_open_club_access_before_game(env, call):
     assert call("GET", "/quiz/access") == dict(closed, mode="public", version=body["version"] + 1)
     assert "publish_version" not in call("GET", "/me", role="player")["quiz"]
     call("PUT", "/quiz/access", closed, "player", 403)
+
+
+def test_quiz_manager_controls_roles_and_private_opening_but_not_club(env, call):
+    cfg, factory, _, tokens, ids = env
+    cfg.quiz_manager_id = 102
+    with factory() as conn, conn.begin():
+        staff = Player(alias="Оператор", telegram_id=103, admin_access=True)
+        conn.add(staff)
+        conn.flush()
+        tokens["staff"] = create_session(conn, cfg, staff)
+        both = [ids["player"], staff.id]
+    template, _ = opening_template(env, call)
+    call("GET", "/quiz/access", role="player", expected=404)
+    own = [ids["player"]]
+    state = permissions(call, testers=own, hosts=own)
+    me = call("GET", "/me", role="player")
+    assert me["quiz"]["manager"] and not me["is_owner"] and not me["is_admin"]
+    call("GET", "/administrators", role="player", expected=403)
+    call("GET", "/template", role="player", expected=403)
+    assert call("GET", "/quiz/access", role="player") == dict(state, owner_player_id=ids["admin"])
+    put = dict(state, hosts=both, testers=both)
+    call("PUT", "/quiz/access", dict(put, hosts=[]), "player", 403)
+    call("PUT", "/quiz/access", dict(put, testers=both + [ids["admin"]]), "player", 400)
+    state = call("PUT", "/quiz/access", put, "player")
+    assert state["hosts"] == state["testers"] == both
+    call("GET", "/quiz/access", role="staff", expected=403)
+    call("POST", "/quiz/openings", template, role="staff", expected=403)
+    game = call("POST", "/quiz/openings", template, "player", 201)
+    url = f"/quiz/games/{game['id']}"
+    assert call("GET", "/quiz/games", role="staff") == []
+    call("GET", url + "?display=board", role="staff", expected=404)
+    call("PUT", "/quiz/access", dict(state, mode="public"), "player", 409)
+    call("POST", url + "/control", dict(action="register", version=1), "player", 409)
+    call("POST", url + "/control", dict(action="next_slide", version=1), "player")
+    assert call("GET", url + "?display=board", role="player")["index"] == 1
+    assert call("GET", "/quiz/access") == state
+    call("POST", url + "/control", dict(action="register", version=2), "player")
+    assert call("GET", url, role="staff")["phase"] == "lobby"
+    assert call("GET", "/quiz/access") == dict(state, mode="public", version=state["version"] + 1)
+    call("POST", url + "/control", dict(action="cancel", version=3), "player")
+    state = call("GET", "/quiz/access")
+    state = call("PUT", "/quiz/access", dict(state, mode="hidden"), "player")
+    assert "quiz" not in call("GET", "/me", role="staff")
+    game = call("POST", "/quiz/openings", template, "player", 201)
+    url = f"/quiz/games/{game['id']}"
+    permissions(call, "hidden", testers=both, hosts=[])
+    call("GET", url, role="player", expected=404)
+    call("POST", url + "/control", dict(action="next_slide", version=1), "player", 404)
+    call("POST", url + "/control", dict(action="cancel", version=1))
+    permissions(call, testers=both, hosts=[])
+    call("GET", "/quiz/access", role="player", expected=403)
+    permissions(call, testers=both, hosts=both)
+    call("PUT", "/quiz/access", dict(call("GET", "/quiz/access"), mode="public"), "player")
+    assert call("GET", "/quiz/access")["mode"] == "public"
+    call("GET", "/administrators", role="player", expected=403)

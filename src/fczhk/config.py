@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     publication_chat_id: str = ""
     owner_id: int = Field(default=0, ge=0, le=2**52 - 1)
     quiz_publisher_id: int = Field(default=0, ge=0, le=2**52 - 1)
+    quiz_manager_id: int = Field(default=0, ge=0, le=2**52 - 1)
     # Legacy bootstrap list; explicit decisions in the database take precedence.
     admin_ids: str = ""
     public_url: str = "http://localhost:8000"

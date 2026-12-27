@@ -24,13 +24,17 @@ export function PermissionsPanel({
   refresh: () => Promise<void>
 }) {
   const [data, set] = useState<Permissions>()
+  const [ownerId, setOwnerId] = useState<number>()
   const [message, tell] = useState(''),
     [error, fail] = useState(''),
     [busy, wait] = useState(false),
     [search, find] = useState('')
   useEffect(() => {
-    api<Permissions>('/quiz/access')
-      .then(set)
+    api<Permissions & { owner_player_id?: number }>('/quiz/access')
+      .then(({ owner_player_id, ...settings }) => {
+        setOwnerId(owner_player_id)
+        set(settings)
+      })
       .catch((e) => fail(e.message))
   }, [])
   if (!data) return <p>{error || 'Загрузка…'}</p>
@@ -73,7 +77,7 @@ export function PermissionsPanel({
       </div>
       <p>
         {data.mode === 'hidden'
-          ? 'Раздел виден только владельцу.'
+          ? 'Раздел виден только владельцу и назначенному управляющему квизами.'
           : data.mode === 'testing'
             ? 'Раздел виден владельцу и отмеченным тестировщикам. Для ведущего тоже нужна отметка «Тест».'
             : 'Раздел виден всем. Закрытые игры видят только владелец и тестировщики.'}
@@ -103,7 +107,9 @@ export function PermissionsPanel({
         <strong>Ведущий · {data.hosts.length}</strong>
       </div>
       {people
-        .filter((p) => p.alias.toLowerCase().includes(search.trim().toLowerCase()))
+        .filter(
+          (p) => p.id !== ownerId && p.alias.toLowerCase().includes(search.trim().toLowerCase()),
+        )
         .map((p) => (
           <div className="q-person" key={p.id}>
             <span>{p.alias}</span>
